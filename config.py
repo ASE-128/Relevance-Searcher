@@ -28,10 +28,27 @@ FETCH_MAX_CHARS = 4000
 FETCH_MAX_CHARS_MIN = 500
 FETCH_MAX_CHARS_MAX = 20000
 FETCH_MIN_BLOCK_LEN = 8
+FETCH_MAX_BYTES = int(os.getenv("FETCH_MAX_BYTES", str(5 * 1024 * 1024)))
+FETCH_MAX_REDIRECTS = int(os.getenv("FETCH_MAX_REDIRECTS", "5"))
+FETCH_RESPECT_ROBOTS = os.getenv("FETCH_RESPECT_ROBOTS", "1") not in ("0", "false", "False")
+FETCH_ROBOTS_TIMEOUT = float(os.getenv("FETCH_ROBOTS_TIMEOUT", "2"))
+FETCH_ALLOWED_CONTENT_TYPES = frozenset({
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+})
 
 # ── 搜索工具参数上限 ──
 SEARCH_MAX_RESULTS = 15
 SEARCH_MULTI_MAX_RESULTS = 10
+SEARCH_CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL", "300"))
+SEARCH_CACHE_SIZE = int(os.getenv("SEARCH_CACHE_SIZE", "128"))
+SEARCH_CONCURRENCY = int(os.getenv("SEARCH_CONCURRENCY", "3"))
+SEARCH_DEADLINE = float(os.getenv("SEARCH_DEADLINE", "30"))
+SEARCH_MAX_PER_DOMAIN = int(os.getenv("SEARCH_MAX_PER_DOMAIN", "2"))
+SEARCH_FUSION = os.getenv("SEARCH_FUSION", "lexical").lower()
+SEARCH_RRF_WEIGHT = float(os.getenv("SEARCH_RRF_WEIGHT", "0.7"))
+FETCH_MAX_URLS = int(os.getenv("FETCH_MAX_URLS", "10"))
 
 # ── 客户端配置 ──
 SERVER_NAME = "Relevance-Searcher"

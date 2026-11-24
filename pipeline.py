@@ -1,14 +1,25 @@
 """检索管线编排：抓取 → 去重 → 黑名单/质量过滤 → 相关性排序 → 富化 → 输出。"""
 
+from __future__ import annotations
+
+import copy
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
 import config
 import formatting
+from cache import TTLCache
 from filters import (_ACADEMIC_DOMAIN_BOOST, _ACADEMIC_PREF_DOMAINS,
                      _TUTORIAL_DOMAIN_PENALTY, _TUTORIAL_DOMAINS, DomainBlacklist,
                      QualityPreFilter)
+from fusion import rrf_fuse
+from observability import log_event, query_hash
 from scoring import RelevanceScorer
 from searxng_client import SearXNGClient
 from textutil import (_clean_snippet, _dedup_results, _enrich_results, _extract_domain,
-                      _to_searxng_lang)
+                      _to_searxng_lang, normalize_query)
 
 DDGS_AVAILABLE = False
 try:
@@ -21,6 +32,20 @@ except ImportError:
     except ImportError:
         DDGS_AVAILABLE = False
 
+# 只列 SearXNG 真实存在且默认无需 API Key 的引擎。
+SCIENCE_ENGINES = "crossref,pubmed,semantic_scholar"
+
+@dataclass
+class SearchOutcome:
+    """一次检索的结果与诊断信息。"""
+
+    results: list[dict] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    cache_hit: bool = False
+    elapsed_ms: int = 0
+    backends: list[str] = field(default_factory=list)
+
+
 class WebSearcher:
     """多搜索引擎封装，集成完整过滤管线"""
 
@@ -30,6 +55,8 @@ class WebSearcher:
         self._domain_blacklist = DomainBlacklist()
         self._relevance_scorer = RelevanceScorer()
         self._ddgs = DDGS() if DDGS_AVAILABLE else None
+        self._ddgs_lock = threading.Lock()
+        self._cache = TTLCache(config.SEARCH_CACHE_SIZE, config.SEARCH_CACHE_TTL)
 
     def _rank_academic(self, results: list[dict], query: str,
                        max_results: int) -> list[dict]:
@@ -55,11 +82,232 @@ class WebSearcher:
             if final >= floor:
                 scored.append((final, r))
 
-        scored.sort(key=lambda x: -x[0])
+        scored.sort(key=lambda x: (-x[0], -float(x[1].get("rrf_score") or 0.0)))
         kept = [r for _, r in scored]
         if len(kept) > max_results:
             kept = kept[:max_results]
         return kept
+
+    @staticmethod
+    def _blend_relevance(results: list[dict]) -> list[dict]:
+        """把 RRF 与词法相关度归一化后混合，写回 score。"""
+        if not results:
+            return []
+        max_rrf = max(float(r.get("rrf_score") or 0.0) for r in results) or 1.0
+        weight = min(max(float(config.SEARCH_RRF_WEIGHT), 0.0), 1.0)
+        blended: list[dict] = []
+        for r in results:
+            rel = float(r.get("score") or 0.0)
+            rel = min(max(rel, 0.0), 1.0)
+            rrf_norm = float(r.get("rrf_score") or 0.0) / max_rrf
+            row = dict(r)
+            row["relevance_score"] = round(rel, 4)
+            row["score"] = round(weight * rrf_norm + (1.0 - weight) * rel, 4)
+            blended.append(row)
+        blended.sort(key=lambda r: -float(r.get("score") or 0.0))
+        return blended
+
+    @staticmethod
+    def _diversify(results: list[dict], max_per_domain: int | None = None) -> list[dict]:
+        """限制每个域名的结果数，避免单一站点刷屏。"""
+        cap = config.SEARCH_MAX_PER_DOMAIN if max_per_domain is None else int(max_per_domain)
+        cap = max(1, min(cap, 5))
+        counts: dict[str, int] = {}
+        kept: list[dict] = []
+        for r in results:
+            dom = r.get("domain") or _extract_domain(r.get("url", ""))
+            if counts.get(dom, 0) >= cap:
+                continue
+            counts[dom] = counts.get(dom, 0) + 1
+            kept.append(r)
+        return kept
+
+    @staticmethod
+    def _cache_key(query, max_results, region, categories, engines, time_range,
+                   dedup, rewrite, sort_by, include_domains, exclude_domains):
+        return (
+            (query or "").strip().lower(),
+            max_results,
+            region,
+            categories,
+            engines or "",
+            time_range or "",
+            bool(dedup),
+            bool(rewrite),
+            sort_by,
+            tuple(include_domains or ()),
+            tuple(exclude_domains or ()),
+        )
+
+    def _engine_groups(self, language: str, categories: str, engines: str | None) -> list[str]:
+        if engines:
+            return [engines]
+        if categories == "science":
+            # 学术数据库 + bing 兜底；baidu/sogou 无 science 类别。
+            return [SCIENCE_ENGINES, "bing"]
+        if language in ("zh-CN", "zh-cn", "zh"):
+            # quark 的阿里 X5SEC 反爬在重复请求下必然触发验证，排除。
+            return ["baidu,sogou", "bing"]
+        return ["bing,yandex,searx"]
+
+    def search_outcome(
+        self,
+        query: str,
+        max_results: int = 8,
+        region: str = "cn-zh",
+        categories: str = "general",
+        engines: str | None = None,
+        time_range: str | None = None,
+        dedup: bool = True,
+        rewrite: bool = False,
+        sort_by: str = "relevance",
+        include_domains: list[str] | None = None,
+        exclude_domains: list[str] | None = None,
+    ) -> SearchOutcome:
+        """执行检索并返回结果与诊断信息；是 search_sync 的完整版本。"""
+        started = time.monotonic()
+        if not query.strip():
+            return SearchOutcome()
+
+        if rewrite:
+            query = normalize_query(query)
+
+        key = self._cache_key(
+            query, max_results, region, categories, engines, time_range,
+            dedup, rewrite, sort_by, include_domains, exclude_domains,
+        )
+        cached = self._cache.get(key)
+        if cached is not None:
+            elapsed = int((time.monotonic() - started) * 1000)
+            log_event("cache_hit", query=query_hash(query), elapsed_ms=elapsed)
+            return SearchOutcome(
+                results=copy.deepcopy(cached),
+                cache_hit=True,
+                elapsed_ms=elapsed,
+                backends=["cache"],
+            )
+
+        language = _to_searxng_lang(region)
+        fetch_count = max(20, max_results * 4)
+        groups = self._engine_groups(language, categories, engines)
+        errors: list[str] = []
+        backends: list[str] = []
+        raw_groups: list[list[dict]] = []
+
+        for eg in groups:
+            try:
+                raw = self._searxng.search(
+                    query,
+                    max_results=fetch_count,
+                    language=language,
+                    categories=categories,
+                    engines=eg,
+                )
+                raw_groups.append(raw)
+                backends.append(eg)
+                log_event("backend_ok", query=query_hash(query), backend=eg, count=len(raw))
+            except Exception as exc:
+                message = f"SearXNG[{eg}] {exc}"
+                errors.append(message)
+                log_event("backend_error", query=query_hash(query), backend=eg,
+                          error=type(exc).__name__, detail=str(exc)[:200])
+
+        # 多引擎结果先做 RRF 融合，再做内容过滤；同 URL 分数累加。
+        if config.SEARCH_FUSION == "lexical":
+            seen: set[str] = set()
+            raw_batch = []
+            for raw in raw_groups:
+                for r in raw:
+                    url = r.get("url", "")
+                    if url and url not in seen:
+                        seen.add(url)
+                        raw_batch.append(r)
+        else:
+            raw_batch = rrf_fuse(raw_groups)
+
+        results: list[dict] = []
+        if raw_batch:
+            # 管线：标题级去重 → 域名黑名单 → 质量过滤 → 排序 → 多样性 → 截断
+            if dedup:
+                raw_batch = _dedup_results(raw_batch)
+            filtered = self._domain_blacklist.filter(
+                raw_batch, allow_domains=include_domains, deny_domains=exclude_domains
+            )
+            filtered = self._quality_filter.filter(filtered)
+            if categories == "science":
+                results = self._rank_academic(filtered, query, max_results * 3)
+            else:
+                ranked = self._relevance_scorer.filter_and_sort(
+                    filtered, query, min_score=0.12
+                )
+                results = (
+                    ranked
+                    if config.SEARCH_FUSION == "lexical"
+                    else self._blend_relevance(ranked)
+                )
+
+        if results:
+            results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
+            results = self._diversify(results)
+            if len(results) > max_results:
+                results = results[:max_results]
+            ttl = config.SEARCH_CACHE_TTL * (0.5 if time_range else 1.0)
+            self._cache.set(key, copy.deepcopy(results), ttl=ttl)
+            elapsed = int((time.monotonic() - started) * 1000)
+            log_event("search_done", query=query_hash(query), backend=",".join(backends),
+                      count=len(results), elapsed_ms=elapsed)
+            return SearchOutcome(
+                results=results, errors=errors, elapsed_ms=elapsed, backends=backends
+            )
+
+        # DuckDuckGo fallback
+        if self._ddgs is None:
+            return SearchOutcome(errors=errors, backends=backends,
+                                 elapsed_ms=int((time.monotonic() - started) * 1000))
+
+        backends.append("ddgs")
+        try:
+            # 本机可用的 ddgs 后端里仅 yandex 可达且英文质量高
+            with self._ddgs_lock:
+                raw = self._ddgs.text(
+                    query, region=region, max_results=max_results, backend="yandex"
+                )
+            results = [
+                {
+                    "title": r.get("title", ""),
+                    "url": r.get("href", ""),
+                    "snippet": _clean_snippet(r.get("body", "")),
+                }
+                for r in raw
+                if r.get("href") and r.get("body")
+            ]
+            # 对 DDG 结果也做黑名单 + 质量过滤 + 去重
+            results = self._domain_blacklist.filter(
+                results, allow_domains=include_domains, deny_domains=exclude_domains
+            )
+            results = self._quality_filter.filter(results)
+            if dedup:
+                results = _dedup_results(results)
+            # 兜底结果同样过相关性评分（阈值放宽：ddgs 返回的片段更粗糙）
+            results = self._relevance_scorer.filter_and_sort(
+                results, query, min_score=0.05
+            )
+            results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
+            results = self._diversify(results)
+            if len(results) > max_results:
+                results = results[:max_results]
+            if results:
+                ttl = config.SEARCH_CACHE_TTL * (0.5 if time_range else 1.0)
+                self._cache.set(key, copy.deepcopy(results), ttl=ttl)
+        except Exception as exc:
+            errors.append(f"DDGS {type(exc).__name__}: {exc}")
+
+        elapsed = int((time.monotonic() - started) * 1000)
+        log_event("search_done", query=query_hash(query), backend=",".join(backends),
+                  count=len(results), elapsed_ms=elapsed, errors=len(errors))
+        return SearchOutcome(
+            results=results, errors=errors, elapsed_ms=elapsed, backends=backends
+        )
 
     def search_sync(
         self,
@@ -72,118 +320,71 @@ class WebSearcher:
         dedup: bool = True,
         rewrite: bool = False,
         sort_by: str = "relevance",
+        include_domains: list[str] | None = None,
+        exclude_domains: list[str] | None = None,
     ) -> list[dict]:
-        """同步搜索，经过完整过滤管线后返回 [{title, url, snippet, score, domain, date}]
+        """兼容旧调用方：只返回结果列表。"""
+        return self.search_outcome(
+            query,
+            max_results=max_results,
+            region=region,
+            categories=categories,
+            engines=engines,
+            time_range=time_range,
+            dedup=dedup,
+            rewrite=rewrite,
+            sort_by=sort_by,
+            include_domains=include_domains,
+            exclude_domains=exclude_domains,
+        ).results
 
-        新增参数（都有默认值，不传即保持原有行为）：
-          engines    指定 SearXNG 引擎（逗号分隔），覆盖内置引擎分组
-          time_range 时间范围 24h / 7d / 30d（默认不过滤；无日期的结果保留）
-          dedup      按 URL 归一 + 标题指纹去重（默认开）
-          rewrite    先做查询归一（删填充词、保留引号短语）
-          sort_by    relevance（默认）或 recency（按半衰期衰减重排）
-        """
-        if not query.strip():
+    def search_multi_outcomes(
+        self,
+        queries: list[str],
+        max_results: int = 5,
+        region: str = "cn-zh",
+        engines: str | None = None,
+        time_range: str | None = None,
+        rewrite: bool = False,
+        include_domains: list[str] | None = None,
+        exclude_domains: list[str] | None = None,
+    ) -> list[SearchOutcome]:
+        """并行执行多组搜索，按输入顺序返回 outcome。"""
+        if not queries:
             return []
 
-        if rewrite:
-            query = normalize_query(query)
-
-        language = _to_searxng_lang(region)
-        results: list[dict] = []
-
-        # 1. SearXNG — 多引擎并行
-        fetch_count = max(20, max_results * 4)
-        if engines:
-            engine_groups = [engines]
-        elif categories == "science":
-            # 学术类别：优先聚合学术数据库引擎，bing 兜底补网页覆盖面
-            # （baidu/sogou 无 science 类别，故学术类别不请求它们）
-            engine_groups = [
-                "crossref,semantic_scholar,openalex,pubmed,core,base,unpaywall",
-                "bing",
-            ]
-        elif language in ("zh-CN", "zh-cn", "zh"):
-            # 中文查询：使用多个中文引擎
-            # （quark 已被排除：其阿里 X5SEC 反爬在重复请求下必然触发验证，无法静态绕过）
-            engine_groups = [
-                "baidu,sogou",
-                "bing",
-            ]
-        else:
-            # 英文 general：多源聚合 + 兜底
-            # （bing/yandex/searx 速度快且未封禁；单一源故障或反爬时仍可兜底）
-            engine_groups = ["bing,yandex,searx"]
-
-        seen_urls: set[str] = set()
-        raw_batch: list[dict] = []
-
-        for eg in engine_groups:
-            try:
-                raw = self._searxng.search(
-                    query,
-                    max_results=fetch_count,
-                    language=language,
-                    categories=categories,
-                    engines=eg,
-                )
-                for r in raw:
-                    url = r.get("url", "")
-                    if url and url not in seen_urls:
-                        seen_urls.add(url)
-                        raw_batch.append(r)
-            except Exception:
-                continue
-
-        if raw_batch:
-            # 管线：标题级去重 → 域名黑名单 → 质量过滤 → 排序 → 截断
-            if dedup:
-                raw_batch = _dedup_results(raw_batch)
-            filtered = self._domain_blacklist.filter(raw_batch)
-            filtered = self._quality_filter.filter(filtered)
-            if categories == "science":
-                results = self._rank_academic(filtered, query, max_results)
-            else:
-                results = self._relevance_scorer.filter_and_sort(
-                    filtered, query, min_score=0.12
-                )
-
-        if results:
-            results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
-            if len(results) > max_results:
-                results = results[:max_results]
-            return results
-
-        # 2. DuckDuckGo fallback
-        if self._ddgs is None:
-            return []
-
+        workers = max(1, min(config.SEARCH_CONCURRENCY, len(queries)))
+        deadline = time.monotonic() + config.SEARCH_DEADLINE
+        outcomes: list[SearchOutcome] = [
+            SearchOutcome(errors=["搜索超时或未完成"]) for _ in queries
+        ]
+        executor = ThreadPoolExecutor(max_workers=workers)
+        futures = [
+            executor.submit(
+                self.search_outcome,
+                q,
+                max_results=max_results,
+                region=region,
+                engines=engines,
+                time_range=time_range,
+                rewrite=rewrite,
+                include_domains=include_domains,
+                exclude_domains=exclude_domains,
+            )
+            for q in queries
+        ]
         try:
-            # 本机可用的 ddgs 后端里仅 yandex 可达且英文质量高
-            # （html/lite 在该版本已移除；google/duckduckgo/brave 等被 CN 网络屏蔽）
-            raw = self._ddgs.text(
-                query, region=region, max_results=max_results, backend="yandex"
-            )
-            results = [
-                {
-                    "title": r.get("title", ""),
-                    "url": r.get("href", ""),
-                    "snippet": _clean_snippet(r.get("body", "")),
-                }
-                for r in raw
-                if r.get("href") and r.get("body")
-            ]
-            # 对 DDG 结果也做黑名单 + 质量过滤 + 去重
-            results = self._domain_blacklist.filter(results)
-            results = self._quality_filter.filter(results)
-            if dedup:
-                results = _dedup_results(results)
-            # 兜底结果同样过相关性评分（阈值放宽：ddgs 返回的片段更粗糙）
-            results = self._relevance_scorer.filter_and_sort(
-                results, query, min_score=0.05
-            )
-            return _enrich_results(results, time_range=time_range, sort_by=sort_by)
-        except Exception:
-            return []
+            for i, future in enumerate(futures):
+                remaining = max(0.1, deadline - time.monotonic())
+                try:
+                    outcomes[i] = future.result(timeout=remaining)
+                except Exception as exc:
+                    outcomes[i] = SearchOutcome(
+                        errors=[f"搜索超时或失败：{type(exc).__name__}: {exc}"]
+                    )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+        return outcomes
 
     def search_multi_sync(
         self,
@@ -193,18 +394,22 @@ class WebSearcher:
         engines: str | None = None,
         time_range: str | None = None,
         rewrite: bool = False,
+        include_domains: list[str] | None = None,
+        exclude_domains: list[str] | None = None,
     ) -> list[list[dict]]:
-        """同步执行多组搜索"""
+        """兼容旧调用方：只返回每组的结果列表。"""
         return [
-            self.search_sync(
-                q,
+            outcome.results
+            for outcome in self.search_multi_outcomes(
+                queries,
                 max_results=max_results,
                 region=region,
                 engines=engines,
                 time_range=time_range,
                 rewrite=rewrite,
+                include_domains=include_domains,
+                exclude_domains=exclude_domains,
             )
-            for q in queries
         ]
 
     def format_as_context(self, results: list[dict], heading: str = "搜索结果") -> str:
@@ -218,4 +423,3 @@ class WebSearcher:
 
 # 进程内单例：工具层与历史调用方共用同一实例（缓存与过滤器状态复用）
 searcher = WebSearcher()
-

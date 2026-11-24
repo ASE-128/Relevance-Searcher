@@ -23,6 +23,9 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 # ── 项目内部导入 ──
 import client_config  # noqa: E402
+import config  # noqa: E402
+import pipeline  # noqa: E402
+import searxng_client  # noqa: E402
 import searxng_runtime  # noqa: E402
 import tools  # noqa: E402
 
@@ -51,6 +54,8 @@ def web_search(
     dedup: bool = True,
     rewrite: bool = False,
     sort_by: str = "relevance",
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
 ) -> str:
     """执行一次网页搜索
 
@@ -64,12 +69,15 @@ def web_search(
         dedup: 是否按 URL 归一 + 标题指纹去重，默认 True
         rewrite: 是否先做查询归一（删「今天/最新/有什么」等填充词），默认 False
         sort_by: 排序方式 relevance（默认）或 recency（按时间半衰期衰减）
+        include_domains: 只保留这些域名（逗号分隔），可覆盖默认黑名单
+        exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
         格式化搜索结果文本（Markdown 格式，含域名/日期/相关度标签），可直接注入 LLM 上下文
     """
     return tools.web_search(
-        query, max_results, region, category, engines, time_range, dedup, rewrite, sort_by
+        query, max_results, region, category, engines, time_range, dedup, rewrite,
+        sort_by, include_domains, exclude_domains,
     )
 
 
@@ -84,6 +92,8 @@ def search_multi(
     engines: str | None = None,
     time_range: str | None = None,
     rewrite: bool = False,
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
 ) -> str:
     """并行执行多组搜索
 
@@ -94,11 +104,16 @@ def search_multi(
         engines: 指定 SearXNG 引擎，逗号分隔，默认自动选择
         time_range: 时间范围 24h / 7d / 30d，默认不过滤
         rewrite: 是否先做查询归一，默认 False
+        include_domains: 只保留这些域名（逗号分隔）
+        exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
         多组搜索结果（每组以 ## 标题分隔）
     """
-    return tools.search_multi(queries, max_results, region, engines, time_range, rewrite)
+    return tools.search_multi(
+        queries, max_results, region, engines, time_range, rewrite,
+        include_domains, exclude_domains,
+    )
 
 
 @mcp.tool(
@@ -115,6 +130,8 @@ def search_format(
     dedup: bool = True,
     rewrite: bool = False,
     sort_by: str = "relevance",
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
 ) -> str:
     """执行搜索并以 JSON 格式返回原始结果
 
@@ -128,38 +145,64 @@ def search_format(
         dedup: 是否去重，默认 True
         rewrite: 是否先做查询归一，默认 False
         sort_by: relevance（默认）或 recency
+        include_domains: 只保留这些域名（逗号分隔），可覆盖默认黑名单
+        exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
-        JSON 格式的搜索结果 [{title, url, snippet, score, domain, date}, ...]
+        JSON 格式的搜索结果 [{title, url, snippet, score, domain, date, engine, engine_rank, published_at}, ...]
     """
     return tools.search_format(
-        query, max_results, region, category, engines, time_range, dedup, rewrite, sort_by
+        query, max_results, region, category, engines, time_range, dedup, rewrite,
+        sort_by, include_domains, exclude_domains,
     )
 
 
 @mcp.tool(
     name="fetch_page",
-    description="根据 URL 抓取网页并提取正文文本，供 LLM 直接阅读网页内容（通常配合 web_search 返回的链接使用）。",
+    description="根据一个或多个 URL 抓取网页并提取正文，供 LLM 直接阅读网页内容（通常配合 web_search 返回的链接使用）。",
 )
-def fetch_page(url: str, max_chars: int = 4000) -> str:
+def fetch_page(
+    url: str | list[str],
+    max_chars: int = 4000,
+    start_index: int = 0,
+    format: str = "text",
+) -> str:
     """抓取指定网页并提取正文
 
     Args:
-        url: 网页完整 URL（http/https）
-        max_chars: 返回正文的最大字符数（默认 4000，最大 20000）
+        url: 网页完整 URL（http/https），或 URL 列表（批量抓取，单条失败不影响其他）
+        max_chars: 每个 URL 返回正文的最大字符数（默认 4000，最大 20000）
+        start_index: 正文起始字符偏移，用于分页（默认 0）
+        format: text（默认纯文本）或 markdown（保留标题/链接/列表/表格/代码块）
 
     Returns:
-        网页标题 + 正文纯文本，或错误提示
+        网页标题 + 正文，或错误提示；批量时为逐 URL 分节的结果
     """
-    return tools.fetch_page(url, max_chars)
+    return tools.fetch_page(url, max_chars, start_index, format)
 
 
 # ── 启动入口 ──
+
+def _warn_engine_config() -> None:
+    """启动时校验 science 引擎名，避免 SearXNG 静默忽略拼错的名字。"""
+    import sys
+
+    names = [n.strip() for n in pipeline.SCIENCE_ENGINES.split(",") if n.strip()]
+    names.append("bing")
+    missing = searxng_client.validate_engine_names(names, config.SEARXNG_SETTINGS)
+    if missing:
+        print(
+            f"[bootstrap] SearXNG settings 中缺少引擎：{', '.join(missing)}；"
+            "这些名字会被静默忽略",
+            file=sys.stderr,
+        )
+
 
 def main() -> None:
     """以 stdio 模式运行 MCP 服务器"""
     client_config.ensure_client_config()
     searxng_runtime.ensure_running()
+    _warn_engine_config()
     mcp.run(transport="stdio")
 
 

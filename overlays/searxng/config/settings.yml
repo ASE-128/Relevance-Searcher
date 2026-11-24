@@ -2026,7 +2026,7 @@ engines:
   #       - ...
   #   disabled: true
 
-  - name: semantic scholar
+  - name: semantic_scholar
     engine: semantic_scholar
     disabled: true
     shortcut: se

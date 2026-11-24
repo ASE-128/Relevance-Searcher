@@ -3,6 +3,7 @@
 import math
 import re
 from datetime import datetime, timedelta
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 _CHINESE_STOP = frozenset({
     "的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一",
@@ -161,8 +162,25 @@ def _recency_score(date_str: str, half_life_days: float = 7.0) -> float:
 # ── 去重辅助 ──
 
 def _normalize_url(url: str) -> str:
-    """去掉 query / fragment，用于识别同一条目（微信的 timestamp/signature 不同）"""
-    return re.sub(r"[?#].*$", "", (url or "").strip().lower()).rstrip("/")
+    """归一化 URL 用于去重。
+
+    默认只剔除追踪参数（utm_* / spm / from）和 fragment，保留 ?id= 这类
+    页面身份参数；微信文章每次分享的 timestamp/signature 不同，整段 query 剔除。
+    """
+    parts = urlsplit((url or "").strip())
+    host = parts.netloc.lower()
+    if "mp.weixin.qq.com" in host:
+        query = ""
+    else:
+        pairs = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if not k.lower().startswith("utm_")
+            and k.lower() not in ("spm", "from")
+        ]
+        query = urlencode(pairs, doseq=True)
+    path = parts.path.rstrip("/")
+    return urlunsplit((parts.scheme.lower(), host, path, query, "")).lower()
 
 def _title_fingerprint(title: str) -> str:
     """标题指纹：去掉标点与空白后取前 40 字"""
@@ -196,7 +214,8 @@ def _enrich_results(results: list[dict], time_range: str | None = None,
         item = dict(r)
         text = f"{item.get('title', '')} {item.get('snippet', '')}"
         item["domain"] = _extract_domain(item.get("url", ""))
-        item["date"] = _extract_date(text) or _extract_date(item.get("url", ""))
+        published = _extract_date(str(item.get("published_at") or ""))
+        item["date"] = published or _extract_date(text) or _extract_date(item.get("url", ""))
         if item.get("score") is None:
             item["score"] = None
         if time_range and item["date"] and not _within_time_range(item["date"], time_range):

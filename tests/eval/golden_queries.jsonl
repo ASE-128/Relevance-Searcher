@@ -1,0 +1,50 @@
+{"query": "OpenAI GPT-6 发布", "locale": "zh-CN", "category": "general", "graded_urls": {"https://openai.com/index/gpt-6/": 3, "https://techcrunch.com/2026/01/15/openai-gpt-6/": 2}}
+{"query": "英伟达 Blackwell 架构", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.nvidia.com/en-us/data-center/blackwell/": 3, "https://www.nvidia.com/en-us/geforce/news/": 1}}
+{"query": "苹果 Vision Pro 2", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.apple.com/apple-vision-pro/": 3, "https://www.apple.com/newsroom/": 2}}
+{"query": "比亚迪 固态电池", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.byd.com/cn": 3, "https://www.bydglobal.com/": 2}}
+{"query": "中国 量子计算 进展", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.cas.cn/": 3, "https://www.nature.com/subjects/quantum-computing": 2}}
+{"query": "沪深300 指数", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.csindex.com.cn/": 3, "https://www.sse.com.cn/": 1}}
+{"query": "台风 路径 预报", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.nmc.cn/": 3, "http://www.weather.com.cn/": 2}}
+{"query": "2026 春节档 电影", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.chinafilm.com/": 3, "https://www.mtime.com/": 2}}
+{"query": "考研 国家线 2026", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.moe.gov.cn/": 3, "https://yz.chsi.com.cn/": 2}}
+{"query": "一线城市 房价", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.stats.gov.cn/": 3, "https://www.creprice.cn/": 1}}
+{"query": "国产芯片 7nm", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.smic.com/": 3, "https://www.caixin.com/": 2}}
+{"query": "新能源车 销量", "locale": "zh-CN", "category": "general", "graded_urls": {"http://www.cpcaauto.com/": 3, "https://www.miit.gov.cn/": 2}}
+{"query": "人工智能 立法", "locale": "zh-CN", "category": "general", "graded_urls": {"http://www.npc.gov.cn/": 3, "https://www.gov.cn/": 2}}
+{"query": "人形机器人 量产", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.unitree.com/": 3, "https://www.ifr.org/": 2}}
+{"query": "新冠疫苗 最新", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.who.int/": 3, "https://www.chinacdc.cn/": 2}}
+{"query": "中国空间站 实验", "locale": "zh-CN", "category": "general", "graded_urls": {"http://www.cmse.gov.cn/": 3, "https://www.cnsa.gov.cn/": 2}}
+{"query": "5G-A 商用", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.miit.gov.cn/": 3, "https://www.gsma.com/": 2}}
+{"query": "光伏 产能过剩", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.nea.gov.cn/": 3, "https://www.iea.org/": 2}}
+{"query": "固态电池 产业化", "locale": "zh-CN", "category": "general", "graded_urls": {"https://www.catl.com/": 3, "https://www.iea.org/": 1}}
+{"query": "央行 降准", "locale": "zh-CN", "category": "general", "graded_urls": {"http://www.pbc.gov.cn/": 3, "https://www.gov.cn/": 2}}
+{"query": "OpenAI GPT-6 release", "locale": "en-US", "category": "general", "graded_urls": {"https://openai.com/index/gpt-6/": 3, "https://techcrunch.com/2026/01/15/openai-gpt-6/": 2}}
+{"query": "NVIDIA Blackwell benchmarks", "locale": "en-US", "category": "general", "graded_urls": {"https://www.nvidia.com/en-us/data-center/blackwell/": 3, "https://www.anandtech.com/": 2}}
+{"query": "EU AI Act implementation", "locale": "en-US", "category": "general", "graded_urls": {"https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai": 3, "https://eur-lex.europa.eu/": 2}}
+{"query": "Rust 2026 roadmap", "locale": "en-US", "category": "general", "graded_urls": {"https://blog.rust-lang.org/": 3, "https://www.rust-lang.org/": 2}}
+{"query": "Python 3.14 release", "locale": "en-US", "category": "general", "graded_urls": {"https://www.python.org/downloads/": 3, "https://docs.python.org/3.14/whatsnew/3.14.html": 2}}
+{"query": "COP31 climate summit", "locale": "en-US", "category": "general", "graded_urls": {"https://unfccc.int/": 3, "https://www.unep.org/": 2}}
+{"query": "SpaceX Starship test", "locale": "en-US", "category": "general", "graded_urls": {"https://www.spacex.com/vehicles/starship/": 3, "https://www.nasa.gov/": 1}}
+{"query": "Apple M5 chip", "locale": "en-US", "category": "general", "graded_urls": {"https://www.apple.com/mac/": 3, "https://www.apple.com/newsroom/": 2}}
+{"query": "Microsoft quantum chip", "locale": "en-US", "category": "general", "graded_urls": {"https://www.microsoft.com/en-us/quantum/": 3, "https://www.nature.com/": 1}}
+{"query": "Tesla robotaxi", "locale": "en-US", "category": "general", "graded_urls": {"https://www.tesla.com/robotaxi": 3, "https://www.reuters.com/": 2}}
+{"query": "FDA Alzheimer drug", "locale": "en-US", "category": "general", "graded_urls": {"https://www.fda.gov/": 3, "https://www.alz.org/": 2}}
+{"query": "Federal Reserve rate cut", "locale": "en-US", "category": "general", "graded_urls": {"https://www.federalreserve.gov/": 3, "https://www.bls.gov/": 1}}
+{"query": "WebAssembly component model", "locale": "en-US", "category": "general", "graded_urls": {"https://component-model.bytecodealliance.org/": 3, "https://webassembly.org/": 2}}
+{"query": "LLM agent benchmark", "locale": "en-US", "category": "general", "graded_urls": {"https://arxiv.org/abs/2308.03688": 3, "https://arxiv.org/abs/2309.07864": 2}}
+{"query": "lithium price forecast", "locale": "en-US", "category": "general", "graded_urls": {"https://www.iea.org/reports/global-critical-minerals-outlook-2026": 3, "https://www.usgs.gov/": 2}}
+{"query": "transformer attention mechanism", "locale": "en-US", "category": "science", "graded_urls": {"https://arxiv.org/abs/1706.03762": 3, "https://arxiv.org/abs/1810.04805": 2}}
+{"query": "CRISPR gene editing", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nature.com/articles/471602a": 3, "https://www.science.org/doi/10.1126/science.1225829": 2}}
+{"query": "mRNA vaccine technology", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nejm.org/doi/full/10.1056/NEJMoa2034577": 3, "https://www.nature.com/articles/nrd.2017.243": 2}}
+{"query": "quantum supremacy", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nature.com/articles/s41586-019-1666-5": 3, "https://arxiv.org/abs/1910.11333": 2}}
+{"query": "protein structure prediction", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nature.com/articles/s41586-021-03819-2": 3, "https://www.nature.com/articles/s41586-021-03828-1": 2}}
+{"query": "graph neural networks survey", "locale": "en-US", "category": "science", "graded_urls": {"https://arxiv.org/abs/1901.00596": 3, "https://arxiv.org/abs/1812.08434": 2}}
+{"query": "diffusion models image generation", "locale": "en-US", "category": "science", "graded_urls": {"https://arxiv.org/abs/2006.11239": 3, "https://arxiv.org/abs/2105.05233": 2}}
+{"query": "retrieval augmented generation", "locale": "en-US", "category": "science", "graded_urls": {"https://arxiv.org/abs/2005.11401": 3, "https://arxiv.org/abs/2312.10997": 2}}
+{"query": "federated learning privacy", "locale": "en-US", "category": "science", "graded_urls": {"https://arxiv.org/abs/1602.05629": 3, "https://arxiv.org/abs/1908.07873": 2}}
+{"query": "low-rank adaptation LLM", "locale": "en-US", "category": "science", "graded_urls": {"https://arxiv.org/abs/2106.09685": 3, "https://arxiv.org/abs/2303.10512": 2}}
+{"query": "climate tipping points", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nature.com/articles/s41586-022-05264-8": 3, "https://www.ipcc.ch/": 2}}
+{"query": "gut microbiome immunity", "locale": "en-US", "category": "science", "graded_urls": {"https://www.cell.com/cell/fulltext/S0092-8674(20)30297-7": 3, "https://www.nature.com/articles/s41586-020-2345-2": 2}}
+{"query": "room temperature superconductivity", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nature.com/articles/s41586-020-2801-2": 3, "https://arxiv.org/abs/2006.13403": 2}}
+{"query": "dark matter detection", "locale": "en-US", "category": "science", "graded_urls": {"https://www.nature.com/articles/s41586-020-2589-9": 3, "https://arxiv.org/abs/2105.00567": 2}}
+{"query": "Alzheimer amyloid hypothesis", "locale": "en-US", "category": "science", "graded_urls": {"https://www.alz.org/alzheimers-dementia/research_progress/hypothesis": 3, "https://www.nature.com/articles/s41586-022-05234-8": 2}}

@@ -1,9 +1,18 @@
 """SearXNG JSON API 客户端（只负责一次 HTTP 查询）。"""
 
+from __future__ import annotations
+
+import re
+
 import httpx
 
 import config
 from textutil import _clean_snippet
+
+
+class SearXNGError(RuntimeError):
+    """SearXNG 不可用、返回非 2xx 或响应格式异常。"""
+
 
 class SearXNGClient:
     """SearXNG JSON API 客户端"""
@@ -21,9 +30,10 @@ class SearXNGClient:
         categories: str = "general",
         engines: str | None = None,
     ) -> list[dict]:
-        """同步搜索 SearXNG，返回 [{title, url, snippet}]
+        """同步搜索 SearXNG，返回带来源元数据的 [{title, url, snippet, ...}]
 
-        可用 engines: baidu, sogou, quark, 360search, bing 等，逗号分隔。
+        可用 engines: baidu, sogou, bing, crossref, pubmed, semantic_scholar 等，
+        逗号分隔。未知引擎名会被 SearXNG 静默忽略，调用方应先校验。
         """
         if not query.strip():
             return []
@@ -41,22 +51,51 @@ class SearXNGClient:
             resp = self._client.get(f"{self.base_url}/search", params=params)
             resp.raise_for_status()
             data = resp.json()
-        except Exception:
-            return []
+        except Exception as exc:
+            raise SearXNGError(f"{type(exc).__name__}: {exc}") from exc
 
-        results = data.get("results", [])
-        if not results:
-            return []
+        results = data.get("results")
+        if not isinstance(results, list):
+            raise SearXNGError("响应缺少 results 数组")
 
-        return [
-            {
-                "title": r.get("title", ""),
-                "url": r.get("url", ""),
-                "snippet": _clean_snippet(r.get("content", "")),
-            }
-            for r in results[:max_results]
-            if r.get("url")
-        ]
+        mapped: list[dict] = []
+        for rank, r in enumerate(results):
+            if not isinstance(r, dict) or not r.get("url"):
+                continue
+            engine = r.get("engine")
+            engines_field = r.get("engines")
+            if isinstance(engines_field, list) and engines_field:
+                engine = engines_field[0]
+            elif not engine and isinstance(engines_field, str):
+                engine = engines_field
+            mapped.append(
+                {
+                    "title": r.get("title", ""),
+                    "url": r.get("url", ""),
+                    "snippet": _clean_snippet(r.get("content", "")),
+                    "engine": str(engine or ""),
+                    "engine_rank": rank,
+                    "published_at": r.get("publishedDate") or r.get("published_date") or "",
+                    "score": r.get("score"),
+                }
+            )
+            if len(mapped) >= max_results:
+                break
+        return mapped
 
 
-# ── 文本质量预过滤器（增强版，加入中文特定信号） ──
+_ENGINE_NAME_RE = re.compile(r"^\s*-\s*name:\s*(.+?)\s*$", re.MULTILINE)
+
+
+def validate_engine_names(names: list[str], settings_path: str) -> list[str]:
+    """返回 settings.yml 中不存在的引擎名；文件缺失时返回空（无法校验）。"""
+    try:
+        with open(settings_path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+
+    known = set()
+    for raw in _ENGINE_NAME_RE.findall(text):
+        known.add(raw.strip().strip("'\""))
+    return [name for name in names if name not in known]
