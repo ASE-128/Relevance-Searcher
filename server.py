@@ -25,6 +25,8 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 import client_config  # noqa: E402
 import searxng_runtime  # noqa: E402
 import tools  # noqa: E402
+from searxng_client import validate_engine_names  # noqa: E402
+import sys  # noqa: E402
 
 # ── MCP 服务器 ──
 mcp = FastMCP(
@@ -51,6 +53,9 @@ def web_search(
     dedup: bool = True,
     rewrite: bool = False,
     sort_by: str = "relevance",
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
+    max_per_domain: int = 2,
 ) -> str:
     """执行一次网页搜索
 
@@ -64,12 +69,15 @@ def web_search(
         dedup: 是否按 URL 归一 + 标题指纹去重，默认 True
         rewrite: 是否先做查询归一（删「今天/最新/有什么」等填充词），默认 False
         sort_by: 排序方式 relevance（默认）或 recency（按时间半衰期衰减）
+        include_domains: 允许覆盖黑名单的逗号分隔域名
+        exclude_domains: 强制排除的逗号分隔域名
 
     Returns:
         格式化搜索结果文本（Markdown 格式，含域名/日期/相关度标签），可直接注入 LLM 上下文
     """
     return tools.web_search(
-        query, max_results, region, category, engines, time_range, dedup, rewrite, sort_by
+        query, max_results, region, category, engines, time_range, dedup, rewrite,
+        sort_by, include_domains, exclude_domains, max_per_domain
     )
 
 
@@ -84,6 +92,9 @@ def search_multi(
     engines: str | None = None,
     time_range: str | None = None,
     rewrite: bool = False,
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
+    max_per_domain: int = 2,
 ) -> str:
     """并行执行多组搜索
 
@@ -94,11 +105,16 @@ def search_multi(
         engines: 指定 SearXNG 引擎，逗号分隔，默认自动选择
         time_range: 时间范围 24h / 7d / 30d，默认不过滤
         rewrite: 是否先做查询归一，默认 False
+        include_domains: 允许覆盖黑名单的逗号分隔域名
+        exclude_domains: 强制排除的逗号分隔域名
 
     Returns:
         多组搜索结果（每组以 ## 标题分隔）
     """
-    return tools.search_multi(queries, max_results, region, engines, time_range, rewrite)
+    return tools.search_multi(
+        queries, max_results, region, engines, time_range, rewrite,
+        include_domains, exclude_domains, max_per_domain
+    )
 
 
 @mcp.tool(
@@ -115,6 +131,9 @@ def search_format(
     dedup: bool = True,
     rewrite: bool = False,
     sort_by: str = "relevance",
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
+    max_per_domain: int = 2,
 ) -> str:
     """执行搜索并以 JSON 格式返回原始结果
 
@@ -128,12 +147,15 @@ def search_format(
         dedup: 是否去重，默认 True
         rewrite: 是否先做查询归一，默认 False
         sort_by: relevance（默认）或 recency
+        include_domains: 允许覆盖黑名单的逗号分隔域名
+        exclude_domains: 强制排除的逗号分隔域名
 
     Returns:
         JSON 格式的搜索结果 [{title, url, snippet, score, domain, date}, ...]
     """
     return tools.search_format(
-        query, max_results, region, category, engines, time_range, dedup, rewrite, sort_by
+        query, max_results, region, category, engines, time_range, dedup, rewrite,
+        sort_by, include_domains, exclude_domains, max_per_domain
     )
 
 
@@ -141,17 +163,24 @@ def search_format(
     name="fetch_page",
     description="根据 URL 抓取网页并提取正文文本，供 LLM 直接阅读网页内容（通常配合 web_search 返回的链接使用）。",
 )
-def fetch_page(url: str, max_chars: int = 4000) -> str:
+def fetch_page(
+    url: str | list[str],
+    max_chars: int = 4000,
+    start_index: int = 0,
+    format: str = "text",
+) -> str:
     """抓取指定网页并提取正文
 
     Args:
-        url: 网页完整 URL（http/https）
+        url: 网页完整 URL（http/https），或 URL 列表
         max_chars: 返回正文的最大字符数（默认 4000，最大 20000）
+        start_index: 分页起始字符偏移量
+        format: text（纯文本）或 markdown
 
     Returns:
         网页标题 + 正文纯文本，或错误提示
     """
-    return tools.fetch_page(url, max_chars)
+    return tools.fetch_page(url, max_chars, start_index, format)
 
 
 # ── 启动入口 ──
@@ -160,6 +189,14 @@ def main() -> None:
     """以 stdio 模式运行 MCP 服务器"""
     client_config.ensure_client_config()
     searxng_runtime.ensure_running()
+    missing = validate_engine_names(
+        ["crossref", "pubmed", "semantic_scholar", "bing"]
+    )
+    if missing:
+        print(
+            f"[bootstrap] science 引擎配置缺失: {', '.join(missing)}",
+            file=sys.stderr,
+        )
     mcp.run(transport="stdio")
 
 

@@ -2,6 +2,7 @@
 
 import math
 import re
+import urllib.parse
 from datetime import datetime, timedelta
 
 _CHINESE_STOP = frozenset({
@@ -161,8 +162,24 @@ def _recency_score(date_str: str, half_life_days: float = 7.0) -> float:
 # ── 去重辅助 ──
 
 def _normalize_url(url: str) -> str:
-    """去掉 query / fragment，用于识别同一条目（微信的 timestamp/signature 不同）"""
-    return re.sub(r"[?#].*$", "", (url or "").strip().lower()).rstrip("/")
+    """规范化 URL；仅剔除已知追踪参数，并保留页面身份参数。"""
+    value = (url or "").strip()
+    if not value:
+        return ""
+    parts = urllib.parse.urlsplit(value)
+    params = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    kept = []
+    for key, val in params:
+        lower = key.lower()
+        if lower in ("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+                     "spm", "from"):
+            continue
+        if lower.startswith("utm_"):
+            continue
+        kept.append((key, val))
+    query = urllib.parse.urlencode(kept, doseq=True)
+    return urllib.parse.urlunsplit((parts.scheme.lower(), parts.netloc.lower(),
+                                    parts.path.rstrip("/"), query, "")).lower()
 
 def _title_fingerprint(title: str) -> str:
     """标题指纹：去掉标点与空白后取前 40 字"""
@@ -196,7 +213,7 @@ def _enrich_results(results: list[dict], time_range: str | None = None,
         item = dict(r)
         text = f"{item.get('title', '')} {item.get('snippet', '')}"
         item["domain"] = _extract_domain(item.get("url", ""))
-        item["date"] = _extract_date(text) or _extract_date(item.get("url", ""))
+        item["date"] = item.get("published_at") or _extract_date(text) or _extract_date(item.get("url", ""))
         if item.get("score") is None:
             item["score"] = None
         if time_range and item["date"] and not _within_time_range(item["date"], time_range):

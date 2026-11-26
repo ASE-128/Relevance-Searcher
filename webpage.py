@@ -13,6 +13,12 @@ import httpx
 from bs4 import BeautifulSoup
 
 import config
+from fetchguard import guarded_get
+
+try:
+    from markdownify import markdownify as html_to_markdown
+except ImportError:
+    html_to_markdown = None
 
 FETCH_HEADERS = {
     "User-Agent": (
@@ -85,19 +91,73 @@ def extract_text(html: str, url: str, max_chars: int = config.FETCH_MAX_CHARS) -
     return out
 
 
-def fetch_page_text(url: str, max_chars: int = config.FETCH_MAX_CHARS) -> str:
-    """抓取网页并提取正文纯文本（供 LLM 阅读）"""
+def _simple_markdown(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.select(", ".join(SKIP_SELECTORS)):
+        node.decompose()
+    parts = []
+    for node in soup.find_all(["h1", "h2", "h3", "p", "li", "pre", "blockquote", "td"]):
+        text = node.get_text(" ", strip=True)
+        if not text:
+            continue
+        name = node.name
+        if name == "h1":
+            parts.append(f"# {text}")
+        elif name == "h2":
+            parts.append(f"## {text}")
+        elif name == "h3":
+            parts.append(f"### {text}")
+        elif name == "li":
+            parts.append(f"- {text}")
+        elif name == "pre":
+            parts.append(f"```\n{text}\n```")
+        elif name == "blockquote":
+            parts.append(f"> {text}")
+        else:
+            parts.append(text)
+    return "\n\n".join(parts)
+
+
+def extract_markdown(
+    html: str,
+    url: str,
+    max_chars: int = config.FETCH_MAX_CHARS,
+    start_index: int = 0,
+) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.select(", ".join(SKIP_SELECTORS)):
+        node.decompose()
+    title = soup.title.get_text(strip=True) if soup.title else url
+    if html_to_markdown is not None:
+        body = html_to_markdown(str(soup), heading_style="ATX")
+    else:
+        body = _simple_markdown(str(soup))
+    body = body.strip() or f"未能从 {url} 提取到正文。"
+    max_chars = clamp_max_chars(max_chars)
+    start = max(0, int(start_index))
+    page = body[start:start + max_chars]
+    return f"# {title}\n来源：{url}\n\n{page}" + (
+        "…[截断]" if start + max_chars < len(body) else ""
+    )
+
+
+def fetch_page_text(
+    url: str,
+    max_chars: int = config.FETCH_MAX_CHARS,
+    start_index: int = 0,
+    format: str = "text",
+) -> str:
+    """抓取网页并提取正文（供 LLM 阅读）"""
     if not is_http_url(url):
         return "无效 URL：仅支持 http/https 链接。"
-
-    try:
-        resp = httpx.get(
-            url, headers=FETCH_HEADERS, follow_redirects=True, timeout=config.FETCH_TIMEOUT
-        )
-    except Exception as exc:
-        return f"抓取失败：{exc}"
-
-    if resp.status_code >= 400:
-        return f"抓取失败：HTTP {resp.status_code}"
-
-    return extract_text(decode_html(resp.content), url, max_chars)
+    result = guarded_get(url)
+    if not result.ok:
+        return result.error
+    decoded = decode_html(result.content)
+    if format == "markdown":
+        output = extract_markdown(decoded, result.final_url or url, max_chars, start_index)
+    else:
+        output = extract_text(decoded, result.final_url or url, max_chars)
+    if result.truncated:
+        output += "\n\n[响应已截断：超过 5 MiB]"
+    return output

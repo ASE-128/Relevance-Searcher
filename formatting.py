@@ -29,3 +29,10 @@ def format_as_context(results: list[dict], heading: str = "搜索结果") -> str
 def format_as_json(results: list[dict]) -> str:
     """格式化为 JSON 字符串"""
     return json.dumps(results, ensure_ascii=False, indent=2)
+
+
+def format_fetch_results(items: list[dict]) -> str:
+    parts = []
+    for item in items:
+        parts.append(f"## {item['url']}\n\n{item['content']}")
+    return "\n\n".join(parts)

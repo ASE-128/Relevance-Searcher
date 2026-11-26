@@ -100,8 +100,25 @@ class DomainBlacklist:
                 return True
         return False
 
-    def filter(self, results: list[dict]) -> list[dict]:
-        return [r for r in results if not self.is_blocked(r.get("url", ""))]
+    def filter(
+        self,
+        results: list[dict],
+        allow_domains: list[str] | None = None,
+        deny_domains: list[str] | None = None,
+    ) -> list[dict]:
+        allowed = {d.lower().strip(". ") for d in (allow_domains or []) if d.strip()}
+        denied = {d.lower().strip(". ") for d in (deny_domains or []) if d.strip()}
+        filtered = []
+        for result in results:
+            domain = _extract_domain(result.get("url", ""))
+            if any(domain == d or domain.endswith("." + d) for d in denied):
+                continue
+            if any(domain == d or domain.endswith("." + d) for d in allowed):
+                filtered.append(result)
+                continue
+            if not self.is_blocked(result.get("url", "")):
+                filtered.append(result)
+        return filtered
 
 
 # ── SearXNG 客户端 ──

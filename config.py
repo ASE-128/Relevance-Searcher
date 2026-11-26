@@ -32,6 +32,15 @@ FETCH_MIN_BLOCK_LEN = 8
 # ── 搜索工具参数上限 ──
 SEARCH_MAX_RESULTS = 15
 SEARCH_MULTI_MAX_RESULTS = 10
+SEARCH_CACHE_TTL = int(os.getenv("SEARCH_CACHE_TTL", "300"))
+SEARCH_CACHE_SIZE = int(os.getenv("SEARCH_CACHE_SIZE", "128"))
+SEARCH_CONCURRENCY = int(os.getenv("SEARCH_CONCURRENCY", "3"))
+SEARCH_DEADLINE = float(os.getenv("SEARCH_DEADLINE", "30"))
+
+# ── 网页抓取安全 ──
+FETCH_MAX_BYTES = int(os.getenv("FETCH_MAX_BYTES", str(5 * 1024 * 1024)))
+FETCH_MAX_REDIRECTS = int(os.getenv("FETCH_MAX_REDIRECTS", "5"))
+FETCH_RESPECT_ROBOTS = os.getenv("FETCH_RESPECT_ROBOTS", "1") not in ("0", "false", "False")
 
 # ── 客户端配置 ──
 SERVER_NAME = "Relevance-Searcher"

@@ -33,6 +33,10 @@ import formatting
 import textutil
 import tools
 import webpage
+import cache
+import fetchguard
+from searxng_client import validate_engine_names
+from scripts.eval_search import dcg, ndcg_at_k, mrr, recall_at_k
 from scoring import RelevanceScorer
 
 Q_FILLER = "今天有什么值得关注的 AI 方向新闻"
@@ -236,6 +240,108 @@ class FormattingTests(unittest.TestCase):
         import json as _json
         out = formatting.format_as_json([dict(GOOD_PAGE)])
         self.assertEqual(_json.loads(out)[0]["title"], GOOD_PAGE["title"])
+
+
+class CacheTests(unittest.TestCase):
+    def test_cache_hit_and_miss(self):
+        ttl_cache = cache.TTLCache(maxsize=2, ttl=10)
+        self.assertIsNone(ttl_cache.get("q"))
+        ttl_cache.set("q", [{"title": "A"}])
+        value = ttl_cache.get("q")
+        self.assertEqual(value[0]["title"], "A")
+        value[0]["title"] = "changed"
+        self.assertEqual(ttl_cache.get("q")[0]["title"], "A")
+
+    def test_lru_eviction(self):
+        ttl_cache = cache.TTLCache(maxsize=2, ttl=10)
+        ttl_cache.set("a", 1)
+        ttl_cache.set("b", 2)
+        ttl_cache.set("c", 3)
+        self.assertIsNone(ttl_cache.get("a"))
+        self.assertEqual(ttl_cache.get("c"), 3)
+
+
+class FetchGuardTests(unittest.TestCase):
+    def test_private_addresses_blocked(self):
+        for address in (
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "::1",
+        ):
+            self.assertTrue(fetchguard.is_private_ip(address))
+
+    def test_public_address_allowed(self):
+        self.assertFalse(fetchguard.is_private_ip("93.184.216.34"))
+
+    def test_invalid_url_rejected(self):
+        result = fetchguard.guarded_get("ftp://example.com/file")
+        self.assertFalse(result.ok)
+
+
+class DomainOverrideTests(unittest.TestCase):
+    def test_allow_overrides_blacklist(self):
+        blacklist = filters.DomainBlacklist()
+        results = [{"url": "https://www.3dmgame.com/news/1"}]
+        self.assertEqual(blacklist.filter(results), [])
+        self.assertEqual(len(blacklist.filter(results, allow_domains=["3dmgame.com"])), 1)
+
+    def test_deny_forces_removal(self):
+        blacklist = filters.DomainBlacklist()
+        results = [{"url": "https://github.com/openai"}]
+        self.assertEqual(blacklist.filter(results, deny_domains=["github.com"]), [])
+
+
+class ScienceEngineTests(unittest.TestCase):
+    def test_science_engines_exist_in_overlay(self):
+        missing = validate_engine_names(
+            ["crossref", "pubmed", "semantic_scholar", "bing"]
+        )
+        self.assertEqual(missing, [])
+
+
+class MarkdownTests(unittest.TestCase):
+    def test_extract_markdown_preserves_structure(self):
+        html = """
+        <html><head><title>Fixture</title></head><body>
+        <nav>Navigation</nav><h1>Heading</h1>
+        <p><a href="/path">Link</a></p><ul><li>Item</li></ul>
+        <table><tr><td>A</td><td>B</td></tr></table>
+        <pre>code()</pre>
+        </body></html>
+        """
+        output = webpage.extract_markdown(html, "https://example.com", 4000)
+        self.assertIn("# Heading", output)
+        self.assertIn("Item", output)
+        self.assertIn("A", output)
+        self.assertIn("code()", output)
+        self.assertNotIn("Navigation", output)
+
+    def test_start_index_and_batch_fetch(self):
+        output = webpage.extract_markdown(
+            "<html><head><title>T</title></head><body><p>" + "abcdefghij" * 20 + "</p></body></html>",
+            "https://example.com",
+            30,
+            20,
+        )
+        self.assertLessEqual(len(output), 4000)
+
+
+class EvalMetricsTests(unittest.TestCase):
+    def test_fixed_ranking_metrics(self):
+        ranked = ["https://example.com/a", "https://example.com/b"]
+        grades = {
+            "https://example.com/a": 3.0,
+            "https://example.com/b": 1.0,
+        }
+        self.assertAlmostEqual(ndcg_at_k(ranked, grades, k=2), 1.0)
+        self.assertEqual(mrr(ranked, grades), 1.0)
+        self.assertEqual(recall_at_k(ranked, grades, k=2), 1.0)
+
+    def test_dcg_first_result_dominates(self):
+        self.assertGreater(dcg([3.0, 1.0]), dcg([1.0, 3.0]))
 
 
 if __name__ == "__main__":
