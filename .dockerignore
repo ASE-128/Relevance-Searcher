@@ -1,0 +1,16 @@
+.git
+.github
+.claude
+_venv
+.venv
+__pycache__
+*.pyc
+_vendored
+runtime
+dist
+tests
+semantic-relevance
+SearXNGforWindows
+overlays
+mcp-clients.json
+*.log

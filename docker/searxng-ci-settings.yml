@@ -1,0 +1,11 @@
+use_default_settings: true
+
+server:
+  secret_key: "ci-only-secret-key-not-for-production"
+  limiter: false
+  bind_address: "0.0.0.0:8080"
+
+search:
+  formats:
+    - html
+    - json

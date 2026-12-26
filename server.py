@@ -9,6 +9,7 @@
   SEARXNG_URL      本地 SearXNG 地址（默认 http://127.0.0.1:8888）
   SEARXNG_TIMEOUT  超时秒数（默认 15）
   SEARCH_BACKENDS  启用的后端列表（默认 searxng；可追加 bocha / tavily）
+  MCP_TRANSPORT    stdio（默认）或 streamable-http；HTTP 认证见 MCP_HTTP_TOKENS
 """
 
 # ── 第 0 步：解释器引导（必须先于任何第三方导入） ──
@@ -21,6 +22,7 @@ ensure_sys_path()
 
 # ── 第三方导入（依赖上面的引导） ──
 from mcp.server.fastmcp import FastMCP  # noqa: E402
+from mcp.types import ToolAnnotations  # noqa: E402
 
 # ── 项目内部导入 ──
 import client_config  # noqa: E402
@@ -39,9 +41,18 @@ mcp = FastMCP(
 
 
 # ── 工具注册（函数签名与文档字符串即 MCP schema，改动需同步 tools.py） ──
+# 6 个工具均只读外部数据，不修改本地状态；返回文本由 FastMCP 包装为
+# structuredContent={"result": ...} 并按 outputSchema 校验。
+_READ_ONLY_EXTERNAL = ToolAnnotations(
+    readOnlyHint=True,
+    destructiveHint=False,
+    idempotentHint=True,
+    openWorldHint=True,
+)
 
 @mcp.tool(
     name="web_search",
+    annotations=_READ_ONLY_EXTERNAL,
     description="搜索互联网获取实时信息。返回格式化文本，包含标题、URL 和摘要。",
 )
 def web_search(
@@ -85,6 +96,7 @@ def web_search(
 
 @mcp.tool(
     name="search_multi",
+    annotations=_READ_ONLY_EXTERNAL,
     description="并行执行多组搜索，返回按查询分组的格式化结果。用于多角度、多关键词同时检索。",
 )
 def search_multi(
@@ -122,6 +134,7 @@ def search_multi(
 
 @mcp.tool(
     name="search_format",
+    annotations=_READ_ONLY_EXTERNAL,
     description="将搜索结果原始数据格式化为 JSON 字符串，供程序化使用。",
 )
 def search_format(
@@ -165,6 +178,7 @@ def search_format(
 
 @mcp.tool(
     name="fetch",
+    annotations=_READ_ONLY_EXTERNAL,
     description="根据一个或多个 URL 抓取网页并提取正文，供 LLM 直接阅读网页内容（通常配合 web_search 返回的链接使用）。",
 )
 def fetch(
@@ -189,6 +203,7 @@ def fetch(
 
 @mcp.tool(
     name="crawl",
+    annotations=_READ_ONLY_EXTERNAL,
     description="从入口 URL 出发按同域限制抓取多个网页（BFS 有界深度/页数），复用抓取安全守卫，适合阅读站内文档或专栏。",
 )
 def crawl(
@@ -215,6 +230,7 @@ def crawl(
 
 @mcp.tool(
     name="research",
+    annotations=_READ_ONLY_EXTERNAL,
     description="研究式检索：拆解问题、并行搜索并抓取多个来源，返回带 [编号] 引用的答案或证据包。",
 )
 def research(
@@ -268,7 +284,18 @@ def _warn_engine_config() -> None:
 
 
 def main() -> None:
-    """以 stdio 模式运行 MCP 服务器"""
+    """按 MCP_TRANSPORT 启动：默认 stdio（行为不变），或 streamable-http。"""
+    transport = config.MCP_TRANSPORT
+    if transport in ("streamable-http", "http"):
+        import http_server
+
+        _warn_engine_config()
+        http_server.run_http(mcp, config)
+        return
+    if transport != "stdio":
+        import sys
+
+        print(f"[bootstrap] 未知 MCP_TRANSPORT={transport}，回退 stdio", file=sys.stderr)
     client_config.ensure_client_config()
     searxng_runtime.ensure_running()
     _warn_engine_config()

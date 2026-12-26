@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ase-128/relevance-searcher",
+  "title": "Relevance Searcher",
+  "description": "零默认商业 Key 的多引擎聚合搜索、正文抓取、同域爬取与带引用的研究式检索。",
+  "version": "2.0.0",
+  "repository": {
+    "url": "https://github.com/ASE-128/Relevance-Searcher",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "registryBaseUrl": "https://ghcr.io",
+      "identifier": "ghcr.io/ase-128/relevance-searcher:2.0.0",
+      "version": "2.0.0",
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        { "type": "named", "name": "-i" },
+        { "type": "named", "name": "--rm" },
+        { "type": "named", "name": "-p", "value": "8000:8000" }
+      ],
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://localhost:8000/mcp"
+      },
+      "environmentVariables": [
+        {
+          "name": "MCP_HTTP_TOKENS",
+          "description": "逗号分隔的 API token 列表；客户端使用 Bearer token 接入。",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "SEARXNG_URL",
+          "description": "可达的 SearXNG JSON API 地址（需启用 json format）。",
+          "default": "http://host.docker.internal:8888"
+        }
+      ]
+    }
+  ]
+}
