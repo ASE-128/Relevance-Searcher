@@ -150,6 +150,58 @@ class WebSearcher:
             return ["baidu,sogou", "bing"]
         return ["bing,yandex,searx"]
 
+    def rank_candidates(
+        self,
+        raw_groups: list[list[dict]],
+        query: str,
+        max_results: int = 20,
+        categories: str = "general",
+        dedup: bool = True,
+        time_range: str | None = None,
+        sort_by: str = "relevance",
+        include_domains: list[str] | None = None,
+        exclude_domains: list[str] | None = None,
+        fusion: str | None = None,
+    ) -> list[dict]:
+        """对多组原始候选做融合与过滤排序；fusion 可显式指定以便同集对比评测。"""
+        mode = (fusion or config.SEARCH_FUSION).lower()
+        if mode == "lexical":
+            seen: set[str] = set()
+            raw_batch = []
+            for raw in raw_groups:
+                for r in raw:
+                    url = r.get("url", "")
+                    if url and url not in seen:
+                        seen.add(url)
+                        raw_batch.append(r)
+        else:
+            raw_batch = rrf_fuse(raw_groups)
+
+        results: list[dict] = []
+        if raw_batch:
+            if dedup:
+                raw_batch = _dedup_results(raw_batch)
+            filtered = self._domain_blacklist.filter(
+                raw_batch, allow_domains=include_domains, deny_domains=exclude_domains
+            )
+            filtered = self._quality_filter.filter(filtered)
+            if categories == "science":
+                results = self._rank_academic(filtered, query, max_results * 3)
+            else:
+                ranked = self._relevance_scorer.filter_and_sort(
+                    filtered, query, min_score=0.12
+                )
+                results = (
+                    ranked if mode == "lexical" else self._blend_relevance(ranked)
+                )
+
+        if results:
+            results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
+            results = self._diversify(results)
+            if len(results) > max_results:
+                results = results[:max_results]
+        return results
+
     def search_outcome(
         self,
         query: str,
@@ -212,45 +264,13 @@ class WebSearcher:
                 log_event("backend_error", query=query_hash(query), backend=eg,
                           error=type(exc).__name__, detail=str(exc)[:200])
 
-        # 多引擎结果先做 RRF 融合，再做内容过滤；同 URL 分数累加。
-        if config.SEARCH_FUSION == "lexical":
-            seen: set[str] = set()
-            raw_batch = []
-            for raw in raw_groups:
-                for r in raw:
-                    url = r.get("url", "")
-                    if url and url not in seen:
-                        seen.add(url)
-                        raw_batch.append(r)
-        else:
-            raw_batch = rrf_fuse(raw_groups)
-
-        results: list[dict] = []
-        if raw_batch:
-            # 管线：标题级去重 → 域名黑名单 → 质量过滤 → 排序 → 多样性 → 截断
-            if dedup:
-                raw_batch = _dedup_results(raw_batch)
-            filtered = self._domain_blacklist.filter(
-                raw_batch, allow_domains=include_domains, deny_domains=exclude_domains
-            )
-            filtered = self._quality_filter.filter(filtered)
-            if categories == "science":
-                results = self._rank_academic(filtered, query, max_results * 3)
-            else:
-                ranked = self._relevance_scorer.filter_and_sort(
-                    filtered, query, min_score=0.12
-                )
-                results = (
-                    ranked
-                    if config.SEARCH_FUSION == "lexical"
-                    else self._blend_relevance(ranked)
-                )
+        results = self.rank_candidates(
+            raw_groups, query, max_results=max_results, categories=categories,
+            dedup=dedup, time_range=time_range, sort_by=sort_by,
+            include_domains=include_domains, exclude_domains=exclude_domains,
+        )
 
         if results:
-            results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
-            results = self._diversify(results)
-            if len(results) > max_results:
-                results = results[:max_results]
             ttl = config.SEARCH_CACHE_TTL * (0.5 if time_range else 1.0)
             self._cache.set(key, copy.deepcopy(results), ttl=ttl)
             elapsed = int((time.monotonic() - started) * 1000)

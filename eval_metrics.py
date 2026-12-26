@@ -9,10 +9,15 @@ def _norm(url: str) -> str:
     return (url or "").strip().lower().rstrip("/")
 
 
+def _norm_grades(grades: dict[str, int]) -> dict[str, int]:
+    return {_norm(u): int(g) for u, g in (grades or {}).items()}
+
+
 def dcg_at_k(ranked: list[str], grades: dict[str, int], k: int) -> float:
+    norm_grades = _norm_grades(grades)
     total = 0.0
     for i, url in enumerate(ranked[:k]):
-        rel = grades.get(_norm(url), 0)
+        rel = norm_grades.get(_norm(url), 0)
         if rel > 0:
             total += (2**rel - 1) / math.log2(i + 2)
     return total
@@ -27,15 +32,17 @@ def ndcg_at_k(ranked: list[str], grades: dict[str, int], k: int = 10) -> float:
 
 
 def mrr(ranked: list[str], grades: dict[str, int]) -> float:
+    norm_grades = _norm_grades(grades)
     for i, url in enumerate(ranked, 1):
-        if grades.get(_norm(url), 0) > 0:
+        if norm_grades.get(_norm(url), 0) > 0:
             return 1.0 / i
     return 0.0
 
 
 def recall_at_k(ranked: list[str], grades: dict[str, int], k: int = 20) -> float:
-    relevant = {u for u, g in grades.items() if g > 0}
+    norm_grades = _norm_grades(grades)
+    relevant = {u for u, g in norm_grades.items() if g > 0}
     if not relevant:
         return 0.0
-    found = {_norm(u) for u in ranked[:k] if grades.get(_norm(u), 0) > 0}
+    found = {_norm(u) for u in ranked[:k] if norm_grades.get(_norm(u), 0) > 0}
     return len(found) / len(relevant)
