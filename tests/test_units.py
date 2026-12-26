@@ -195,6 +195,24 @@ class FiltersTests(unittest.TestCase):
         out = filters.QualityPreFilter().filter([dict(GOOD_PAGE)])
         self.assertEqual(len(out), 1)
 
+    def test_quality_signals_bounded_ratio(self):
+        qf = filters.QualityPreFilter()
+        # 英文为主、只含少量汉字时，标点比例也不能超过 1
+        text = "Artificial intelligence overview and research, with small 中文 note: details here."
+        self.assertLessEqual(qf._signal_punctuation(text), 1.0)
+        # 短摘要含 1 个「官网」不能被判成 100% SEO 密度
+        short_site = {
+            "title": "千问-阿里 AI 助手官网",
+            "snippet": "阿里巴巴推出的智能助手，支持对话问答与文档总结。",
+            "url": "https://www.qianwen.com/",
+        }
+        self.assertLessEqual(qf._signal_seo_keywords(short_site["title"] + "\n" + short_site["snippet"]), 1.0)
+        self.assertEqual(len(qf.filter([short_site])), 1)
+        # 少量中文分块且互不重复时，关键词堆砌分不能为 1.0
+        mixed = "Artificial intelligence (AI) is intelligence demonstrated by machines, learn 人工智能入门更多 about modern computing systems today. 更多详情介绍"
+        ks = qf._signal_keyword_stuffing(mixed)
+        self.assertTrue(ks is None or ks < 0.5)
+
 
 class ScoringTests(unittest.TestCase):
     def setUp(self):
@@ -221,6 +239,15 @@ class ScoringTests(unittest.TestCase):
         out = self.rs.filter_and_sort([dict(GOOD_PAGE), dict(DICT_PAGE)], "OpenAI DevDay 2026 发布")
         self.assertEqual(len(out), 1)
         self.assertIsInstance(out[0]["score"], float)
+
+    def test_short_acronym_query_keeps_chinese_results(self):
+        # 「AI」这类纯英文缩写查询不应触发英文语句的语言错配惩罚而误杀中文 AI 结果
+        cn_ai = {
+            "title": "千问-阿里 AI 助手",
+            "snippet": "阿里巴巴推出的智能助手，支持对话问答与文档总结。",
+            "url": "https://www.qianwen.com/",
+        }
+        self.assertGreaterEqual(self.rs.score(cn_ai, "AI"), config.SEARCH_MIN_SCORE)
 
 
 class FormattingTests(unittest.TestCase):

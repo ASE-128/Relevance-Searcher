@@ -206,8 +206,12 @@ class RelevanceScorer:
         cat_penalty = self._category_penalty(combined_text, query)
         normalized *= cat_penalty
 
-        # 语言错配惩罚：英文查询（无汉字）返回大量中文内容时大幅降权
-        lang_mismatch = (not _has_cjk(query)) and _cjk_ratio(combined_text) > 0.35
+        # 语言错配惩罚：完整英文语句查询（>=3 个英文词）返回大量中文内容时降权；
+        # 纯缩写/产品名查询（如 AI、MCP、GPT、OpenAI）在中文区检索时中文结果完全正常，不降权
+        en_word_count = len(re.findall(r"[a-zA-Z]{2,}", query))
+        lang_mismatch = (
+            en_word_count >= 3 and not _has_cjk(query) and _cjk_ratio(combined_text) > 0.35
+        )
         if lang_mismatch:
             normalized *= 0.20
 

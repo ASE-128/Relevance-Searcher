@@ -264,38 +264,48 @@ class QualityPreFilter:
 
     @staticmethod
     def _signal_punctuation(text: str) -> float | None:
-        """中文标点占比"""
+        """标点字符占非空白字符的比例（0-1）；不能除以汉字数，否则英文/混合文本比值会超过 1"""
         if not text:
             return None
-        cn_chars = sum(1 for c in text if "\u4e00" <= c <= "\u9fff")
+        non_space = sum(1 for c in text if not c.isspace())
         punct = sum(1 for c in text if c in QualityPreFilter._CN_PUNCTUATION)
-        return punct / max(cn_chars, 1)
+        return punct / max(non_space, 1)
+
+    _SEO_PATTERN = re.compile(
+        "|".join(re.escape(w) for w in sorted(_SEO_INDICATORS, key=len, reverse=True)),
+        re.I,
+    )
 
     @staticmethod
     def _signal_seo_keywords(text: str) -> float | None:
-        """SEO 敏感词密度"""
+        """SEO 敏感词字符占比（0-1）：命中词实际占用字符数 / 非空白字符数。
+
+        旧实现按「命中词数 / (文本长/50)」计算，导致 <50 字符的摘要只要含 1 个
+        「官网/推荐/免费」等词比值就 >=1.0，误杀大量正常官网。改为字符占比后与 0.3 阈值对齐。
+        """
         if not text:
             return None
-        seo_count = sum(
-            1 for indicator in QualityPreFilter._SEO_INDICATORS
-            if indicator in text
-        )
-        return seo_count / max(len(text) / 50, 1)  # 每50字符中有多少个SEO词
+        non_space = sum(1 for c in text if not c.isspace())
+        if non_space == 0:
+            return None
+        seo_chars = sum(len(m) for m in QualityPreFilter._SEO_PATTERN.findall(text))
+        return seo_chars / non_space
 
     @staticmethod
     def _signal_keyword_stuffing(text: str) -> float | None:
-        """关键词堆砌检测：重复出现的名词短语"""
-        if len(text) < 50:
+        """关键词堆砌检测：重复块超出首现次数的部分占总块数的比例（0-1）。
+
+        旧实现取 top-3 块数占比，且未设最小样本数：块数 <=3 时即使完全不重复比值也是 1.0。
+        """
+        if len(text) < 80:
             return None
-        # 提取中文二元组
         cn_chunks = re.findall(r"[\u4e00-\u9fff]{2,4}", text)
-        if not cn_chunks:
+        total = len(cn_chunks)
+        if total < 20:
             return None
         counter = Counter(cn_chunks)
-        total = len(cn_chunks)
-        # 如果 top-3 重复项覆盖超过 40%，判定为堆砌
-        top3_count = sum(count for _, count in counter.most_common(3))
-        return top3_count / total
+        redundant = sum(count - 1 for count in counter.values() if count > 1)
+        return redundant / total
 
     def _compute_signals(self, text: str) -> dict[str, float]:
         s: dict[str, float] = {}
