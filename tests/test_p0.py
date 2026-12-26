@@ -157,8 +157,9 @@ class PipelineP0Tests(unittest.TestCase):
                     results=[{"title": q, "url": "https://e.com/" + q}]
                 )
 
+        slow = Slow()
         started = time.monotonic()
-        outcomes = Slow().search_multi_outcomes(["a", "b", "c"], max_results=1)
+        outcomes = slow.search_multi_outcomes(["a", "b", "c"], max_results=1)
         elapsed = time.monotonic() - started
         self.assertEqual(len(outcomes), 3)
         self.assertLess(elapsed, 0.7)

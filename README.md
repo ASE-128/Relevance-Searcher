@@ -64,6 +64,13 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `SEARXNG_TIMEOUT`      | `15`                    | 搜索超时秒数                     |
 | `SEARXNG_AUTOSTART`    | `1`                     | MCP 启动时是否自动拉起 SearXNG（`0` 关闭） |
 | `SEARXNG_READY_TIMEOUT`| `60`                    | 等待 SearXNG 就绪秒数             |
+| `SEARCH_CACHE_TTL` | `300` | 搜索缓存有效期（秒） |
+| `SEARCH_CACHE_SIZE` | `128` | 搜索缓存条目上限 |
+| `SEARCH_CONCURRENCY` | `3` | 多查询并发上限 |
+| `SEARCH_DEADLINE` | `30` | 单组多查询等待时限（秒） |
+| `FETCH_MAX_BYTES` | `5242880` | 单次抓取响应上限 |
+| `FETCH_MAX_REDIRECTS` | `5` | 抓取重定向上限 |
+| `FETCH_RESPECT_ROBOTS` | `1` | 是否遵守 robots.txt（`0` 关闭） |
 
 不配置 SearXNG 时自动降级到 DuckDuckGo（CN 网络下仅 yandex 后端可用）。
 
@@ -79,6 +86,8 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `max_results` | int    | 8         | 返回结果数（1-15）                       |
 | `region`      | string | `cn-zh`   | 区域：`cn-zh` / `us-en` / `wt-wt`      |
 | `category`    | string | `general` | 类别：`general`（普通网页）/ `science`（学术搜索） |
+| `include_domains` | string | — | 逗号分隔允许覆盖黑名单的域名 |
+| `exclude_domains` | string | — | 逗号分隔强制排除的域名 |
 
 ### 2. `search_multi`
 
@@ -89,12 +98,25 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `queries`     | string[] | —       | 搜索关键词列表（必填）   |
 | `max_results` | int      | 5       | 每组返回结果数（1-10） |
 | `region`      | string   | `cn-zh` | 区域            |
+| `include_domains` | string | — | 允许覆盖黑名单的域名 |
+| `exclude_domains` | string | — | 强制排除的域名 |
 
 ### 3. `search_format`
 
 搜索并以 JSON 格式返回原始结果（`[{title, url, snippet}]`），供程序化使用。
 
 参数与 `web_search` 相同。
+
+### 4. `fetch_page`
+
+支持单个或多个 URL；可选择纯文本或 Markdown，并通过 `start_index` 分页。
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `url` | string / string[] | — | HTTP/HTTPS URL 或 URL 列表 |
+| `max_chars` | int | 4000 | 最多返回字符数（500-20000） |
+| `start_index` | int | 0 | 正文分页起始字符偏移 |
+| `format` | string | `text` | `text` 或 `markdown` |
 
 ## 搜索降级链与路由
 

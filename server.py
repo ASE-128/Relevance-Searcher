@@ -69,7 +69,7 @@ def web_search(
         dedup: 是否按 URL 归一 + 标题指纹去重，默认 True
         rewrite: 是否先做查询归一（删「今天/最新/有什么」等填充词），默认 False
         sort_by: 排序方式 relevance（默认）或 recency（按时间半衰期衰减）
-        include_domains: 只保留这些域名（逗号分隔），可覆盖默认黑名单
+        include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
@@ -104,7 +104,7 @@ def search_multi(
         engines: 指定 SearXNG 引擎，逗号分隔，默认自动选择
         time_range: 时间范围 24h / 7d / 30d，默认不过滤
         rewrite: 是否先做查询归一，默认 False
-        include_domains: 只保留这些域名（逗号分隔）
+        include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
@@ -145,7 +145,7 @@ def search_format(
         dedup: 是否去重，默认 True
         rewrite: 是否先做查询归一，默认 False
         sort_by: relevance（默认）或 recency
-        include_domains: 只保留这些域名（逗号分隔），可覆盖默认黑名单
+        include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
@@ -206,7 +206,7 @@ def research(
         category: general 或 science
         time_range: 24h / 7d / 30d，默认不过滤
         max_subqueries: 子查询上限（默认 5）
-        include_domains: 只保留这些域名（逗号分隔）
+        include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
 
     Returns:
