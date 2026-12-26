@@ -81,6 +81,12 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `SEARCH_RRF_WEIGHT` | `0.3` | RRF 与词法分的混合权重（0.3 为当前基线不降点） |
 | `SEARCH_BACKENDS` | `searxng` | 后端列表，可追加 `bocha` / `tavily`（需配 Key，默认关闭） |
 | `BOCHA_API_KEY` / `TAVILY_API_KEY` | 空 | 博查 / Tavily API Key，未配置时对应后端自动跳过 |
+| `MCP_TRANSPORT` | `stdio` | 设为 `streamable-http` 启动远程 HTTP 模式；默认 stdio 行为完全不变 |
+| `MCP_HTTP_HOST` / `MCP_HTTP_PORT` | `127.0.0.1` / `8000` | HTTP 监听地址与端口（容器内设 `0.0.0.0`） |
+| `MCP_HTTP_PATH` | `/mcp` | Streamable HTTP 端点路径；另有免认证健康检查 `GET /healthz` |
+| `MCP_HTTP_TOKENS` | 空 | 逗号分隔的 API token；每个 token 视为独立租户，支持 `Authorization: Bearer` 或 `X-API-Key` |
+| `MCP_HTTP_RATE_LIMIT_RPM` | `60` | 每租户每分钟请求上限（按 60s 滑动窗口，各 token 配额隔离） |
+| `MCP_HTTP_ALLOW_UNAUTHENTICATED` | `0` | 仅本地调试可设 `1` 跳过 token；生产/容器必须配置 `MCP_HTTP_TOKENS` |
 
 不配置 SearXNG 时自动降级到 DuckDuckGo（CN 网络下仅 yandex 后端可用）。
 
@@ -230,6 +236,85 @@ python d:\mcp-server-dev\server.py
 ```
 
 > 参考 `mcp-clients.json`（根目录）获取跨客户端复用的标准定义。目录移动时仅需修改 `args` 中的启动器路径。
+
+### 远程接入（Streamable HTTP，P3）
+
+HTTP 模式不会修改本地 `mcp-clients.json`、也不会拉起 Windows 版 SearXNG；通过 `SEARXNG_URL` 指向可达的 SearXNG（需开启 `json` format）。stdio 默认路径完全不变。
+
+启动服务端（未配置 `MCP_HTTP_TOKENS` 时默认拒绝启动，防止无认证暴露）：
+
+```bash
+# Linux/macOS
+export MCP_TRANSPORT=streamable-http MCP_HTTP_TOKENS="token-alice,token-bob" SEARXNG_URL="http://127.0.0.1:8888"
+python server.py
+
+# Windows PowerShell
+$env:MCP_TRANSPORT="streamable-http"; $env:MCP_HTTP_TOKENS="token-alice,token-bob"; python server.py
+```
+
+客户端连接 `http://<host>:8000/mcp`（Claude Code / Cursor / Kimi 等支持远程 MCP 的配置形如）：
+
+```json
+{
+  "mcpServers": {
+    "Relevance-Searcher": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": { "Authorization": "Bearer token-alice" }
+    }
+  }
+}
+```
+
+安全与限流约定：
+
+- 缺失或无效 token 一律返回 `401 {"error":"unauthorized"}`（带 `WWW-Authenticate: Bearer`），不泄露服务器路径。
+- 每个有效 token 独立计算 `MCP_HTTP_RATE_LIMIT_RPM` 配额，超限返回 `429 {"error":"rate_limited"}`；`GET /healthz` 免认证且不计配额，供健康检查使用。
+- 内部未处理异常对外只返回通用 `500 {"error":"internal_error"}`，不返回异常栈或文件路径。
+- 认证模型当前采用静态 API Key（对应总纲 Open question 2 的多人小团队/自托管场景）；公网暴露建议再套一层 HTTPS 反向代理。若需 OAuth 2.1，可后续在 FastMCP `token_verifier` 接入。
+
+#### 结构化输出与工具注解
+
+6 个工具的 `outputSchema` 均为 `{"type":"object","properties":{"result":{"type":"string"}},"required":["result"]}`；MCP 客户端调用结果同时包含文本 `content` 和 `structuredContent: {"result": "..."}`。`search_format` 的 `result` 字符串本身仍是结果 JSON 数组。所有工具都声明 `readOnlyHint=true`、`destructiveHint=false`、`idempotentHint=true`、`openWorldHint=true`。
+
+### Docker（P3）
+
+镜像默认以 Streamable HTTP 启动，并通过 `SEARXNG_URL` 连接外部 SearXNG（容器内不会启动 Windows SearXNG）：
+
+```bash
+docker build -t relevance-searcher:2.0.0 .
+docker run --rm -p 8000:8000 \
+  -e MCP_HTTP_TOKENS="your-secret-token" \
+  -e SEARXNG_URL="http://host.docker.internal:8888" \
+  relevance-searcher:2.0.0
+
+# 容器内入口契约检查
+docker run --rm relevance-searcher:2.0.0 python scripts/check_entry.py
+```
+
+### MCP Registry 元数据
+
+根目录 `server.json` 遵循官方 `2025-12-11` schema（`io.github.ase-128/relevance-searcher`，OCI 包 `ghcr.io/ase-128/relevance-searcher:2.0.0`，`streamable-http` 传输，`MCP_HTTP_TOKENS` 标记为 secret 环境变量），`Dockerfile` 已带匹配的 `io.modelcontextprotocol.server.name` label。离线校验可使用固化 schema `tests/fixtures/server-2025-12-11.schema.json`。
+
+正式上架前需先把镜像推送到公开 GHCR，并用官方 `mcp-publisher` 完成 GitHub 命名空间认证后发布：
+
+```bash
+mcp-publisher validate server.json
+mcp-publisher login github
+mcp-publisher publish
+```
+
+### 评估门禁与夜间 CI（P3）
+
+`scripts/eval_nightly.py` 跑 50 条 golden queries 的生产 `searcher.search_sync` 路径，计算 nDCG@10 / MRR / Recall@20 与单查询端到端延迟 p95。门禁规则：nDCG@10 相对基线下降**超过 5%**（恰好 5% 通过），或 p95 超过目标（默认 15000 ms）时退出码为 1。
+
+```bash
+python scripts/eval_nightly.py --baseline tests/eval/ci_baseline.json --output nightly-report.json
+# 仅在确认基线环境变更后有意刷新基线：
+python scripts/eval_nightly.py --write-baseline tests/eval/ci_baseline.json
+```
+
+`.github/workflows/p3-ci.yml` 在 push/PR 时跑离线单测、`check_entry.py`、`server.json` 官方 schema 校验、Docker 构建及容器内 HTTP 401 冒烟；每晚（UTC 18:17 / 北京时间 02:17）与手动触发时启动带 JSON API 的 SearXNG 容器执行评估门禁并上传报告。注意：golden set 标注基于真实候选池，nDCG 对 SearXNG 引擎组合与地区网络敏感；`tests/eval/ci_baseline.json` 记录于本机 SearXNG 环境，CI 若使用不同引擎/网络环境应先在同等环境重算基线或用 `vars.EVAL_MAX_P95_MS` 调整延迟目标。
 
 ## 工作原理
 

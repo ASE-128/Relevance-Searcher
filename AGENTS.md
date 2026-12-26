@@ -1,6 +1,6 @@
 # AGENTS.md
 
-相关性搜索 MCP 服务器（stdio，Windows 优先）。详细背景见 `README.md` 与 `.github/copilot-instructions.md`，本文件只记容易踩的坑。
+相关性搜索 MCP 服务器（默认 stdio，Windows 便携优先；P3 增加可选 Streamable HTTP / Docker）。详细背景见 `README.md` 与 `.github/copilot-instructions.md`，本文件只记容易踩的坑。
 
 ## 命令
 
@@ -10,7 +10,7 @@
 python tests/test_units.py                 # 离线单测（32 条，约 0.05s）
 python -m unittest discover -s tests -p test_units.py -k test_decode_utf8   # 单条测试
 python scripts/check_entry.py              # 入口可导入且恰好注册目标 6 个工具
-python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（91 条）
+python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（102 条）
 python tests/test_searcher_regression.py   # 联网回归，手动跑，不要放进提交路径
 ```
 
@@ -31,6 +31,8 @@ JS 子模块（与 Python 运行时无关）：`cd semantic-relevance; npm run b
 - 商业后端只在 `SEARCH_BACKENDS` 点名且配了 `BOCHA_API_KEY` / `TAVILY_API_KEY` 时启用（实现于 `backends.py`），不得破坏默认零 Key 路径。
 - `include_domains` 语义为“覆盖默认黑名单”（不是严格白名单），`exclude_domains` 为强制排除；两者实现于 `filters.py` 的 `DomainBlacklist.filter`。
 - 环境变量与共享上限只在 `config.py` 读取；工具入参规整只在 `tools.py` 的 `normalize_*`。
+- HTTP 模式（`MCP_TRANSPORT=streamable-http`）由 `http_server.py` 提供认证（`MCP_HTTP_TOKENS`，Bearer / `X-API-Key`）与按 token 隔离的限流；HTTP 分支不得调用 `client_config.ensure_client_config()` 或 `searxng_runtime.ensure_running()`（容器内无 Windows SearXNG）。stdio 分支保持不变。
+- 6 个工具的 `structuredContent` 为 FastMCP 自动包装的 `{"result": text}`，`outputSchema` 与 `annotations` 在 `server.py` 维护；改返回类型或装饰器需跑 `tests/test_p3.py` 的 schema 校验。`server.json` 变更须重新过官方 schema 校验，并与 `Dockerfile` 的 `io.modelcontextprotocol.server.name` label 一致。
 - `searcher.py` 只是兼容外观层，新逻辑放 `pipeline.py` / `textutil.py` / `filters.py` / `scoring.py` / `formatting.py`。
 
 ## 仓库结构陷阱

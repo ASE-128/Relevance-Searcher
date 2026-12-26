@@ -75,6 +75,19 @@ EMBEDDING_API_KEY = os.getenv("EMBEDDING_API_KEY", "").strip()
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "").strip()
 EMBEDDING_TIMEOUT = float(os.getenv("EMBEDDING_TIMEOUT", "30"))
 
+# ── MCP 传输与远程 HTTP 服务 ──
+MCP_TRANSPORT = os.getenv("MCP_TRANSPORT", "stdio").strip().lower()
+MCP_HTTP_HOST = os.getenv("MCP_HTTP_HOST", "127.0.0.1").strip()
+MCP_HTTP_PORT = int(os.getenv("MCP_HTTP_PORT", "8000"))
+MCP_HTTP_PATH = os.getenv("MCP_HTTP_PATH", "/mcp").strip() or "/mcp"
+MCP_HTTP_TOKENS = [
+    t.strip() for t in os.getenv("MCP_HTTP_TOKENS", "").split(",") if t.strip()
+]
+MCP_HTTP_ALLOW_UNAUTHENTICATED = os.getenv(
+    "MCP_HTTP_ALLOW_UNAUTHENTICATED", "0"
+) not in ("0", "false", "False", "")
+MCP_HTTP_RATE_LIMIT_RPM = int(os.getenv("MCP_HTTP_RATE_LIMIT_RPM", "60"))
+
 # ── 客户端配置 ──
 SERVER_NAME = "Relevance-Searcher"
 CLIENT_CONFIG_PATH = os.path.join(BASE_DIR, "mcp-clients.json")

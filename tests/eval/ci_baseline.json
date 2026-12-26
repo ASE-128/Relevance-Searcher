@@ -1,0 +1,10 @@
+{
+  "generated_at": "2026-12-26T04:12:46.270343+00:00",
+  "count": 50,
+  "ndcg@10": 0.2961,
+  "mrr": 0.6349,
+  "recall@20": 0.2575,
+  "p95_latency_ms": 10631.59,
+  "error_queries": 0,
+  "metric_note": "production searcher.search_sync; sequential latency unless noted"
+}

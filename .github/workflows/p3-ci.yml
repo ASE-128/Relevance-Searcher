@@ -1,0 +1,97 @@
+name: P3 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 18 * * *" # UTC 18:17 = Asia/Shanghai 次日 02:17
+  workflow_dispatch:
+    inputs:
+      max_p95_ms:
+        description: "p95 latency gate target (ms)"
+        default: "15000"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  offline-and-docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Offline unit tests and entry check
+        env:
+          SEARXNG_AUTOSTART: "0"
+        run: |
+          python scripts/check_entry.py
+          for pat in test_units.py test_p0.py test_p1.py test_p2.py test_backends.py test_crawl.py test_eval_metrics.py test_p3.py; do
+            python -m unittest discover -s tests -p "$pat" || exit 1
+          done
+      - name: Validate server.json against official MCP Registry schema
+        run: |
+          curl -fsSL https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json -o /tmp/server.schema.json
+          python -c "import json,jsonschema; jsonschema.validate(json.load(open('server.json')), json.load(open('/tmp/server.schema.json')))"
+      - name: Build Docker image and run check_entry inside container (AC-P3-3)
+        run: |
+          docker build -t relevance-searcher:ci .
+          docker run --rm relevance-searcher:ci python scripts/check_entry.py
+      - name: Smoke test container Streamable HTTP auth boundary
+        run: |
+          docker run -d --name rs-ci -e MCP_HTTP_TOKENS=ci-secret-token -p 18080:8000 relevance-searcher:ci
+          trap 'docker rm -f rs-ci >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          code=$(curl -sS -o /tmp/unauth.json -w '%{http_code}' -X POST http://127.0.0.1:18080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')
+          test "$code" = "401"
+          grep -q 'unauthorized' /tmp/unauth.json
+
+  nightly-eval:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Start SearXNG with JSON API enabled
+        run: |
+          docker run -d --name searxng -p 8888:8080 \
+            -v "$PWD/docker/searxng-ci-settings.yml:/etc/searxng/settings.yml" \
+            docker.io/searxng/searxng:latest
+          for i in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:8888/search?q=openai&format=json" -o /tmp/searxng-check.json; then
+              python -c "import json; d=json.load(open('/tmp/searxng-check.json')); assert isinstance(d.get('results'), list)"
+              break
+            fi
+            sleep 2
+          done
+      - name: Run golden-set quality and latency gate (AC-P3-5)
+        env:
+          SEARXNG_URL: http://127.0.0.1:8888
+          SEARXNG_AUTOSTART: "0"
+        run: |
+          TARGET_MS="${{ github.event.inputs.max_p95_ms || vars.EVAL_MAX_P95_MS || '15000' }}"
+          python scripts/eval_nightly.py \
+            --baseline tests/eval/ci_baseline.json \
+            --output nightly-report.json \
+            --max-ndcg-drop 0.05 \
+            --max-p95-ms "$TARGET_MS"
+      - name: Upload nightly evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-eval-report-${{ github.run_id }}
+          path: nightly-report.json
+          if-no-files-found: warn
