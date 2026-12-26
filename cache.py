@@ -1,8 +1,7 @@
-"""Small thread-safe TTL/LRU cache for search outcomes."""
+"""线程安全的 TTL + LRU 缓存（无第三方依赖）。"""
 
 from __future__ import annotations
 
-import copy
 import threading
 import time
 from collections import OrderedDict
@@ -10,53 +9,53 @@ from typing import Any
 
 
 class TTLCache:
+    """按条目的写入时间过期，并按 LRU 淘汰。
+
+    get() 返回 None 表示未命中；调用方负责对可变对象做拷贝。
+    """
+
     def __init__(self, maxsize: int = 128, ttl: float = 300.0):
         self.maxsize = max(1, int(maxsize))
         self.ttl = max(0.0, float(ttl))
-        self._items: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        self._data: OrderedDict[Any, tuple[float, Any]] = OrderedDict()
         self._lock = threading.Lock()
-        self.hits = 0
-        self.misses = 0
-        self.evictions = 0
+        self._hits = 0
+        self._misses = 0
 
-    def get(self, key: str) -> Any | None:
+    def get(self, key: Any) -> Any | None:
         now = time.monotonic()
         with self._lock:
-            item = self._items.get(key)
+            item = self._data.get(key)
             if item is None:
-                self.misses += 1
+                self._misses += 1
                 return None
             expires_at, value = item
-            if expires_at <= now:
-                del self._items[key]
-                self.misses += 1
+            if now >= expires_at:
+                del self._data[key]
+                self._misses += 1
                 return None
-            self._items.move_to_end(key)
-            self.hits += 1
-            return copy.deepcopy(value)
+            self._data.move_to_end(key)
+            self._hits += 1
+            return value
 
-    def set(self, key: str, value: Any) -> None:
-        if self.ttl <= 0:
-            return
-        expires_at = time.monotonic() + self.ttl
+    def set(self, key: Any, value: Any, ttl: float | None = None) -> None:
+        lifetime = self.ttl if ttl is None else max(0.0, float(ttl))
         with self._lock:
-            if key in self._items:
-                del self._items[key]
-            self._items[key] = (expires_at, copy.deepcopy(value))
-            self._items.move_to_end(key)
-            while len(self._items) > self.maxsize:
-                self._items.popitem(last=False)
-                self.evictions += 1
+            self._data[key] = (time.monotonic() + lifetime, value)
+            self._data.move_to_end(key)
+            while len(self._data) > self.maxsize:
+                self._data.popitem(last=False)
 
     def clear(self) -> None:
         with self._lock:
-            self._items.clear()
+            self._data.clear()
 
-    def stats(self) -> dict[str, int]:
+    def stats(self) -> dict:
         with self._lock:
             return {
-                "hits": self.hits,
-                "misses": self.misses,
-                "evictions": self.evictions,
-                "size": len(self._items),
+                "size": len(self._data),
+                "maxsize": self.maxsize,
+                "ttl": self.ttl,
+                "hits": self._hits,
+                "misses": self._misses,
             }

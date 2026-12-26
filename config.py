@@ -28,19 +28,52 @@ FETCH_MAX_CHARS = 4000
 FETCH_MAX_CHARS_MIN = 500
 FETCH_MAX_CHARS_MAX = 20000
 FETCH_MIN_BLOCK_LEN = 8
+FETCH_MAX_BYTES = int(os.getenv("FETCH_MAX_BYTES", str(5 * 1024 * 1024)))
+FETCH_MAX_REDIRECTS = int(os.getenv("FETCH_MAX_REDIRECTS", "5"))
+FETCH_RESPECT_ROBOTS = os.getenv("FETCH_RESPECT_ROBOTS", "1") not in ("0", "false", "False")
+FETCH_ROBOTS_TIMEOUT = float(os.getenv("FETCH_ROBOTS_TIMEOUT", "2"))
+FETCH_ALLOWED_CONTENT_TYPES = frozenset({
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+})
 
 # ── 搜索工具参数上限 ──
 SEARCH_MAX_RESULTS = 15
 SEARCH_MULTI_MAX_RESULTS = 10
-SEARCH_CACHE_TTL = int(os.getenv("SEARCH_CACHE_TTL", "300"))
+SEARCH_CACHE_TTL = float(os.getenv("SEARCH_CACHE_TTL", "300"))
 SEARCH_CACHE_SIZE = int(os.getenv("SEARCH_CACHE_SIZE", "128"))
 SEARCH_CONCURRENCY = int(os.getenv("SEARCH_CONCURRENCY", "3"))
 SEARCH_DEADLINE = float(os.getenv("SEARCH_DEADLINE", "30"))
+SEARCH_MAX_PER_DOMAIN = int(os.getenv("SEARCH_MAX_PER_DOMAIN", "2"))
+SEARCH_FUSION = os.getenv("SEARCH_FUSION", "rrf").lower()
+SEARCH_RRF_WEIGHT = float(os.getenv("SEARCH_RRF_WEIGHT", "0.3"))
+SEARCH_MIN_SCORE = float(os.getenv("SEARCH_MIN_SCORE", "0.12"))
+SEARCH_RELAXED_MIN_SCORE = float(os.getenv("SEARCH_RELAXED_MIN_SCORE", "0.05"))
+FETCH_MAX_URLS = int(os.getenv("FETCH_MAX_URLS", "10"))
 
-# ── 网页抓取安全 ──
-FETCH_MAX_BYTES = int(os.getenv("FETCH_MAX_BYTES", str(5 * 1024 * 1024)))
-FETCH_MAX_REDIRECTS = int(os.getenv("FETCH_MAX_REDIRECTS", "5"))
-FETCH_RESPECT_ROBOTS = os.getenv("FETCH_RESPECT_ROBOTS", "1") not in ("0", "false", "False")
+# ── 可选商业搜索后端（默认关闭，仅在 SEARCH_BACKENDS 点名且配了 Key 时启用） ──
+SEARCH_BACKENDS = os.getenv("SEARCH_BACKENDS", "searxng").strip()
+BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()
+BOCHA_TIMEOUT = float(os.getenv("BOCHA_TIMEOUT", "15"))
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
+TAVILY_TIMEOUT = float(os.getenv("TAVILY_TIMEOUT", "15"))
+
+# ── Research 层 ──
+RESEARCH_MAX_SOURCES = int(os.getenv("RESEARCH_MAX_SOURCES", "5"))
+RESEARCH_MAX_SUBQUERIES = int(os.getenv("RESEARCH_MAX_SUBQUERIES", "5"))
+RESEARCH_FETCH_CONCURRENCY = int(os.getenv("RESEARCH_FETCH_CONCURRENCY", "3"))
+RESEARCH_FETCH_MAX_CHARS = int(os.getenv("RESEARCH_FETCH_MAX_CHARS", "8000"))
+RESEARCH_EVIDENCE_CHARS = int(os.getenv("RESEARCH_EVIDENCE_CHARS", "900"))
+RESEARCH_LLM_URL = os.getenv("RESEARCH_LLM_URL", "").strip()
+RESEARCH_LLM_API_KEY = os.getenv("RESEARCH_LLM_API_KEY", "").strip()
+RESEARCH_LLM_MODEL = os.getenv("RESEARCH_LLM_MODEL", "").strip()
+RESEARCH_LLM_TIMEOUT = float(os.getenv("RESEARCH_LLM_TIMEOUT", "60"))
+RESEARCH_RERANK = os.getenv("RESEARCH_RERANK", "0") not in ("0", "false", "False", "")
+EMBEDDING_API_URL = os.getenv("EMBEDDING_API_URL", "").strip()
+EMBEDDING_API_KEY = os.getenv("EMBEDDING_API_KEY", "").strip()
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "").strip()
+EMBEDDING_TIMEOUT = float(os.getenv("EMBEDDING_TIMEOUT", "30"))
 
 # ── 客户端配置 ──
 SERVER_NAME = "Relevance-Searcher"

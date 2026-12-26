@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""推送前门：确认 MCP 入口可导入且仍注册 4 个工具（离线、秒级）。
+"""推送前门：确认 MCP 入口可导入且仍注册目标 6 个工具（离线、秒级）。
 
 用途：把「拆分/改名后入口断链」挡在推送之前；需要联网的回归基准仍为手动运行。
 用法: python scripts/check_entry.py
@@ -25,8 +25,9 @@ def main() -> int:
         return 0
     names = sorted(tools.keys())
     print(f"[check_entry] server 导入成功；已注册工具: {names}")
-    if len(names) != 4:
-        print("[check_entry] 工具数异常：期望 4 个（web_search / search_multi / search_format / fetch_page）")
+    expected = {"web_search", "search_multi", "search_format", "fetch", "crawl", "research"}
+    if set(names) != expected:
+        print(f"[check_entry] 工具面异常：期望 {sorted(expected)}")
         return 1
     return 0
 

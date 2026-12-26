@@ -1,4 +1,4 @@
-# 把本仓库对 SearXNGforWindows 的本地定制重新应用一遍（幂等，可重复执行）
+﻿# 把本仓库对 SearXNGforWindows 的本地定制重新应用一遍（幂等，可重复执行）
 #   - config/settings.yml      整份来自 overlays/searxng/config/settings.yml
 #   - 引擎/BAT 等改动          来自 overlays/searxng/patches/searxng-local-changes.patch
 # 用法: pwsh -File scripts/apply-searxng-overlay.ps1

@@ -351,7 +351,8 @@ engines:
   - name: 360search
     engine: 360search
     shortcut: 360so
-    disabled: true
+    disabled: false
+    timeout: 8.0
 
   - name: 360search videos
     engine: 360search_videos
@@ -505,8 +506,8 @@ engines:
   - name: arxiv
     engine: arxiv
     shortcut: arx
-    timeout: 4.0
-    disabled: true
+    timeout: 10.0
+    disabled: false
 
   - name: ask
     engine: ask
@@ -723,7 +724,7 @@ engines:
     engine: crossref
     shortcut: cr
     timeout: 30
-    disabled: true
+    disabled: false
 
   - name: crowdview
     engine: json_engine
@@ -872,8 +873,8 @@ engines:
   - name: duckduckgo
     engine: duckduckgo
     shortcut: ddg
-    disabled: true
-    timeout: 1.0
+    disabled: false
+    timeout: 8.0
 
   - name: duckduckgo images
     engine: duckduckgo_extra
@@ -1781,8 +1782,8 @@ engines:
   - name: pubmed
     engine: pubmed
     shortcut: pub
-    disabled: true
-    timeout: 3.0
+    disabled: false
+    timeout: 10.0
 
   - name: pypi
     shortcut: pypi
@@ -2026,9 +2027,10 @@ engines:
   #       - ...
   #   disabled: true
 
-  - name: semantic scholar
+  - name: semantic_scholar
     engine: semantic_scholar
-    disabled: true
+    disabled: false
+    timeout: 10.0
     shortcut: se
 
   # Spotify needs API credentials
@@ -2713,7 +2715,8 @@ engines:
   - name: brave
     engine: brave
     shortcut: br
-    disabled: true
+    disabled: false
+    timeout: 8.0
     time_range_support: true
     paging: true
     categories: [general, web]

@@ -6,11 +6,13 @@
 
 ```
 mcp-server-dev/
-├── server.py           # MCP 入口：引导解释器 → 注册 4 个工具 → 启动 stdio（薄壳）
+├── server.py           # MCP 入口：引导解释器 → 注册 6 个工具 → 启动 stdio（薄壳）
 ├── bootstrap.py        # 解释器引导：_vendored / pywin32 注入 sys.path（必须先于三方导入）
 ├── config.py           # 路径与运行参数（os.environ 读取点唯一化）
 ├── tools.py            # 工具纯逻辑：参数规整 → 检索调用 → 渲染（不依赖 FastMCP）
 ├── webpage.py          # 网页正文抓取（解码回退 + 正文提取，纯函数可单测）
+├── crawler.py          # 同域有界 BFS 抓取（供 crawl 工具）
+├── backends.py         # SearchBackend 协议与博查/Tavily 可选适配（默认关闭）
 ├── searxng_runtime.py  # 本地 SearXNG 生命周期（就绪探测 / 自动拉起）
 ├── searxng_client.py   # SearXNG JSON API 客户端
 ├── client_config.py    # mcp-clients.json 生成与幂等回写
@@ -71,6 +73,14 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `FETCH_MAX_BYTES` | `5242880` | 单次抓取响应上限 |
 | `FETCH_MAX_REDIRECTS` | `5` | 抓取重定向上限 |
 | `FETCH_RESPECT_ROBOTS` | `1` | 是否遵守 robots.txt（`0` 关闭） |
+| `RESEARCH_MAX_SOURCES` | `5` | `research` 默认抓取来源上限 |
+| `RESEARCH_MAX_SUBQUERIES` | `5` | `research` 默认子查询拆解上限 |
+| `RESEARCH_LLM_URL` | 空 | `research` 的答案生成 LLM 地址；留空时返回证据包 |
+| `RESEARCH_RERANK` | `0` | 是否启用 embedding 重排（需配置 `EMBEDDING_API_URL`） |
+| `SEARCH_FUSION` | `rrf` | 融合模式（默认 `rrf`，设 `lexical` 退回纯词法） |
+| `SEARCH_RRF_WEIGHT` | `0.3` | RRF 与词法分的混合权重（0.3 为当前基线不降点） |
+| `SEARCH_BACKENDS` | `searxng` | 后端列表，可追加 `bocha` / `tavily`（需配 Key，默认关闭） |
+| `BOCHA_API_KEY` / `TAVILY_API_KEY` | 空 | 博查 / Tavily API Key，未配置时对应后端自动跳过 |
 
 不配置 SearXNG 时自动降级到 DuckDuckGo（CN 网络下仅 yandex 后端可用）。
 
@@ -86,8 +96,9 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `max_results` | int    | 8         | 返回结果数（1-15）                       |
 | `region`      | string | `cn-zh`   | 区域：`cn-zh` / `us-en` / `wt-wt`      |
 | `category`    | string | `general` | 类别：`general`（普通网页）/ `science`（学术搜索） |
-| `include_domains` | string | — | 逗号分隔允许覆盖黑名单的域名 |
+| `include_domains` | string | — | 允许覆盖黑名单的域名（逗号分隔） |
 | `exclude_domains` | string | — | 逗号分隔强制排除的域名 |
+| `max_per_domain` | int | 2 | 每域名最多保留条数（1-5） |
 
 ### 2. `search_multi`
 
@@ -98,16 +109,19 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `queries`     | string[] | —       | 搜索关键词列表（必填）   |
 | `max_results` | int      | 5       | 每组返回结果数（1-10） |
 | `region`      | string   | `cn-zh` | 区域            |
-| `include_domains` | string | — | 允许覆盖黑名单的域名 |
+| `include_domains` | string | — | 允许覆盖黑名单的域名（逗号分隔） |
 | `exclude_domains` | string | — | 强制排除的域名 |
+| `max_per_domain` | int | 2 | 每域名最多保留条数（1-5） |
 
 ### 3. `search_format`
 
-搜索并以 JSON 格式返回原始结果（`[{title, url, snippet}]`），供程序化使用。
+搜索并以 JSON 格式返回结果（`[{title, url, snippet, score, domain, date, ...}]`），供程序化使用。
 
 参数与 `web_search` 相同。
 
-### 4. `fetch_page`
+### 4. `fetch`
+
+对应 `tools.fetch`（Python 侧旧名 `tools.fetch_page` 保留兼容）。
 
 支持单个或多个 URL；可选择纯文本或 Markdown，并通过 `start_index` 分页。
 
@@ -118,19 +132,49 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `start_index` | int | 0 | 正文分页起始字符偏移 |
 | `format` | string | `text` | `text` 或 `markdown` |
 
+### 5. `crawl`
+
+同域有界爬取：从入口 URL 做 BFS 抓取站内多个页面（仅跟踪同域链接），复用 `fetch` 的 SSRF/robots/大小守卫，单页失败不影响其他页。
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `url` | string | — | 入口网页 HTTP/HTTPS URL（必填） |
+| `max_pages` | int | 5 | 最多抓取页数（1-20） |
+| `max_depth` | int | 1 | 最大链接深度（1-2） |
+| `max_chars` | int | 4000 | 每页最大字符数（500-20000） |
+| `format` | string | `markdown` | `markdown` 或 `text` |
+
+### 6. `research`
+
+研究式检索：自动拆解子查询 → 并行搜索 → 抓取来源正文，返回带 `[编号]` 引用的答案或证据包。配置了 `RESEARCH_LLM_URL` / `RESEARCH_LLM_MODEL` 时生成引用答案，否则返回可核验的证据包；引用只对应实际抓取成功的 URL。网页内容一律作为不可信数据包裹（`promptguard.py` 做提示注入标记与告警），可选 `RESEARCH_RERANK` 开启 embedding 重排（失败自动退回原顺序）。
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `query` | string | — | 研究问题（必填） |
+| `max_sources` | int | 5 | 最多抓取并引用的来源数（1-10） |
+| `max_chars` | int | 900 | 每条证据的最大字符数（200-4000） |
+| `region` | string | `cn-zh` | 区域 |
+| `category` | string | `general` | `general` 或 `science` |
+| `time_range` | string | — | `24h` / `7d` / `30d`，默认不过滤 |
+| `max_subqueries` | int | 5 | 子查询上限（1-5） |
+| `include_domains` | string | — | 允许覆盖黑名单的域名（逗号分隔） |
+| `exclude_domains` | string | — | 强制排除的域名（逗号分隔） |
+
 ## 搜索降级链与路由
 
 ```
-SearXNG（本地元搜索） → DuckDuckGo（yandex 后端） → 空结果
+SearXNG（本地元搜索，可经 SEARCH_BACKENDS 并入已配置商业源） → DuckDuckGo（yandex 后端） → 空结果
 ```
 
 按查询类型路由引擎组：
 
 | 场景            | 引擎组                                                        | 说明                          |
 | ------------- | ---------------------------------------------------------- | --------------------------- |
-| 学术 `science` | `crossref,semantic_scholar,openalex,pubmed,core,base,unpaywall` + `bing` | baidu/sogou 无 science 类别     |
-| 中文 general   | `baidu,sogou` + `bing`                                        | quark 因 X5SEC 反爬被排除          |
-| 英文 general   | `bing,yandex,searx`                                          | 语言错配惩罚 + 停用词保底过滤             |
+| 学术 `science` | `crossref,pubmed,semantic_scholar,arxiv` + `bing` | 学术库需在 settings 中 `disabled: false`；baidu/sogou 无 science 类别 |
+| 中文 general   | `baidu,sogou,360search` + `bing,duckduckgo,brave` | 两组并发请求；quark 因 X5SEC 反爬被排除 |
+| 英文 general   | `bing,duckduckgo,brave` | 两组以上候选按真实 `engine` 分桶做默认 RRF 融合（权重 0.3） |
+
+> 显式指定 `engines` 时客户端不再传 `categories`（SearXNG 两者同传会扩展到整类引擎并拖慢响应）。
 
 ## 过滤管线
 
@@ -140,7 +184,7 @@ SearXNG 多引擎并行 → URL 去重 → 域名黑名单 → 文本质量预�
 
 - **域名黑名单**：屏蔽 30+ 低质域名（游戏下载、字典爬虫、SEO 导航等）。
 - **文本质量预过滤**（借鉴 opc_data_filtering + 中文信号）：乱码、低熵重复、n-gram 重复、链接堆砌、格式异常、SEO 密度、关键词堆砌等，中英文阈值分开。
-- **相关性评分**（参考 [semantic-relevance](https://github.com/m4n1shg/semantic-relevance)）：标题 55% + 摘要 35% + URL 10%，含内容类型不匹配扣分与保底分；general 门槛 0.12。
+- **相关性评分**（参考 [semantic-relevance](https://github.com/m4n1shg/semantic-relevance)）：标题 55% + 摘要 35% + URL 10%，含内容类型不匹配扣分与保底分；general 门槛 0.12，筛空后以 0.05 放宽重试一次。
 - **学术排序**（`_rank_academic`）：学术源域名 +0.28、教程站 −0.20，双门槛（学术 ≥0.06 / 非学术 ≥0.16）。
 
 ## 嵌入 Python（runtime/）
@@ -192,7 +236,7 @@ python d:\mcp-server-dev\server.py
 - `server.py` 启动时：
   1. `bootstrap.ensure_sys_path()` 把 `_vendored/` 及 pywin32 子路径插入 `sys.path`（零依赖运行的前提，必须先于任何三方导入）。
   2. `searxng_runtime.ensure_running()` 探测并拉起本地 SearXNG（`/healthz` 可达即跳过）。
-  3. 以 stdio 模式运行 FastMCP，注册 `web_search` / `search_multi` / `search_format` / `fetch_page` 四个工具。
+  3. 以 stdio 模式运行 FastMCP，注册 `web_search` / `search_multi` / `search_format` / `fetch` / `crawl` / `research` 六个工具。
      `web_search` 额外支持 `engines` / `time_range` / `dedup` / `rewrite` / `sort_by`，默认值与旧行为一致。
 - `pipeline.py` 实现多引擎并行搜索 + 三级过滤管线 + 学术排序；`tools.py` 只做参数规整与渲染，`searcher.py` 保留为兼容外观层。
 - SearXNG 使用捆绑 Python **3.11**（与 `_vendored` 的 3.12 不同），两者解释器分离，勿混用。
@@ -235,7 +279,7 @@ python tests/test_searcher_regression.py       # 回归基准，必须全绿再�
 | 钩子 | 做什么 | 跳过方式 |
 |------|--------|----------|
 | `hooks/pre-commit` | 跑 `tests/test_units.py`（32 条离线断言，约 0.02s、零网络），失败即阻止提交 | `git commit --no-verify` 或 `SKIP_UNIT_TESTS=1 git commit ...` |
-| `hooks/pre-push` | 跑 `scripts/check_entry.py`：确认 `server` 可导入且仍注册 4 个工具，防止拆分/改名把入口弄断 | `git push --no-verify` 或 `SKIP_IMPORT_CHECK=1 git push` |
+| `hooks/pre-push` | 跑 `scripts/check_entry.py`：确认 `server` 可导入且仍注册目标 6 个工具，防止拆分/改名把入口弄断 | `git push --no-verify` 或 `SKIP_IMPORT_CHECK=1 git push` |
 
 安装（一次即可，仅影响本仓库）：
 

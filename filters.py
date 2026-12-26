@@ -100,25 +100,40 @@ class DomainBlacklist:
                 return True
         return False
 
+    @staticmethod
+    def _normalize_domains(domains: list[str] | None) -> set[str]:
+        return {
+            str(d).strip().lower().lstrip(".")
+            for d in (domains or [])
+            if str(d).strip()
+        }
+
+    @staticmethod
+    def _matches(domain: str, candidates: set[str]) -> bool:
+        return bool(domain) and any(
+            domain == d or domain.endswith("." + d) for d in candidates
+        )
+
     def filter(
         self,
         results: list[dict],
         allow_domains: list[str] | None = None,
         deny_domains: list[str] | None = None,
     ) -> list[dict]:
-        allowed = {d.lower().strip(". ") for d in (allow_domains or []) if d.strip()}
-        denied = {d.lower().strip(". ") for d in (deny_domains or []) if d.strip()}
-        filtered = []
-        for result in results:
-            domain = _extract_domain(result.get("url", ""))
-            if any(domain == d or domain.endswith("." + d) for d in denied):
+        """过滤黑名单；allow 覆盖黑名单，deny 强制移除。"""
+        allow = self._normalize_domains(allow_domains)
+        deny = self._normalize_domains(deny_domains)
+        kept: list[dict] = []
+        for r in results:
+            domain = _extract_domain(r.get("url", ""))
+            if self._matches(domain, deny):
                 continue
-            if any(domain == d or domain.endswith("." + d) for d in allowed):
-                filtered.append(result)
+            if self._matches(domain, allow):
+                kept.append(r)
                 continue
-            if not self.is_blocked(result.get("url", "")):
-                filtered.append(result)
-        return filtered
+            if not self.is_blocked(r.get("url", "")):
+                kept.append(r)
+        return kept
 
 
 # ── SearXNG 客户端 ──
