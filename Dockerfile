@@ -16,8 +16,10 @@ ENV PYTHONUNBUFFERED=1 \
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
-# 仅复制 MCP 服务运行所需源码；容器内通过 SEARXNG_URL 连接外部 SearXNG
+# 仅复制服务运行所需源码与 Web 静态资源；容器内通过 SEARXNG_URL 连接外部 SearXNG
+# 默认启动 MCP streamable-http；运行 Web 页面服务时覆盖命令为：python web_server.py（建议配 -e WEB_PORT=8000 复用健康检查）
 COPY *.py /app/
+COPY web_static/ /app/web_static/
 COPY scripts/check_entry.py /app/scripts/check_entry.py
 
 EXPOSE 8000

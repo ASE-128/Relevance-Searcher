@@ -88,6 +88,20 @@ MCP_HTTP_ALLOW_UNAUTHENTICATED = os.getenv(
 ) not in ("0", "false", "False", "")
 MCP_HTTP_RATE_LIMIT_RPM = int(os.getenv("MCP_HTTP_RATE_LIMIT_RPM", "60"))
 
+# ── Web 页面服务（独立于 MCP HTTP，默认内网免密） ──
+WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0").strip() or "0.0.0.0"
+WEB_PORT = int(os.getenv("WEB_PORT", "8765"))
+# 逗号分隔 token；默认留空即关闭令牌认证，配置后自动开启 Bearer / X-API-Key 校验
+WEB_TOKENS = [t.strip() for t in os.getenv("WEB_TOKENS", "").split(",") if t.strip()]
+WEB_RATE_LIMIT_RPM = int(os.getenv("WEB_RATE_LIMIT_RPM", "120"))
+WEB_HEAVY_RPM = int(os.getenv("WEB_HEAVY_RPM", "10"))
+WEB_MAX_CONCURRENT_HEAVY = int(os.getenv("WEB_MAX_CONCURRENT_HEAVY", "2"))
+WEB_DEFAULT_MAX_RESULTS = int(os.getenv("WEB_DEFAULT_MAX_RESULTS", "15"))
+WEB_SEARCH_MAX_RESULTS = int(os.getenv("WEB_SEARCH_MAX_RESULTS", "20"))
+WEB_MULTI_MAX_QUERIES = int(os.getenv("WEB_MULTI_MAX_QUERIES", "10"))
+# 流式逐引擎检索时单引擎 SearXNG 服务端截断秒数（超时引擎到点交回已返回结果，不拖慢快源）
+WEB_STREAM_SOURCE_TIMEOUT = float(os.getenv("WEB_STREAM_SOURCE_TIMEOUT", "4.5"))
+
 # ── 客户端配置 ──
 SERVER_NAME = "Relevance-Searcher"
 CLIENT_CONFIG_PATH = os.path.join(BASE_DIR, "mcp-clients.json")

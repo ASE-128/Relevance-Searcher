@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, field
 
 import httpx
 
@@ -180,7 +180,7 @@ def _search_candidates(
     return fused, errors
 
 
-def _fetch_candidates(candidates: list[dict], max_sources: int) -> tuple[list[dict], list[str]]:
+def _fetch_candidates(candidates: list[dict], max_sources: int, progress_cb=None) -> tuple[list[dict], list[str]]:
     errors: list[str] = []
     if not candidates:
         return [], errors
@@ -193,19 +193,41 @@ def _fetch_candidates(candidates: list[dict], max_sources: int) -> tuple[list[di
             format="markdown",
         )
         if not text or text.startswith(("抓取失败", "无效 URL", "未能从")):
-            errors.append(f"{url}：{text[:160]}")
-            return None
+            return {"__error__": f"{url}：{text[:160]}"}
         body = _body_from_text(text)
         if not body:
-            errors.append(f"{url}：正文为空")
-            return None
+            return {"__error__": f"{url}：正文为空"}
         return {**item, "title": _title_from_text(text, url), "body": body}
 
     workers = max(1, min(config.RESEARCH_FETCH_CONCURRENCY, len(candidates)))
+    # 槽位按原顺序回填（与原 executor.map 一致）；as_completed 逐页完成时实时推送进度
+    slots: list = [None] * len(candidates)
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        fetched = list(executor.map(fetch_one, candidates))
+        futs = {executor.submit(fetch_one, item): i for i, item in enumerate(candidates)}
+        done_count = 0
+        for fut in as_completed(futs):
+            i = futs[fut]
+            try:
+                raw_item = fut.result()
+            except Exception as exc:
+                raw_item = {"__error__": f"{candidates[i].get('url', '')}：{type(exc).__name__}"}
+            done_count += 1
+            if raw_item and "__error__" in raw_item:
+                errors.append(raw_item["__error__"])
+            else:
+                slots[i] = raw_item
+            if progress_cb is not None:
+                try:
+                    progress_cb("source_fetched", {
+                        "done": done_count, "total": len(candidates),
+                        "url": candidates[i].get("url", ""),
+                        "title": (raw_item or {}).get("title", candidates[i].get("title", "")),
+                        "ok": bool(raw_item) and "__error__" not in raw_item,
+                    })
+                except Exception:
+                    pass
 
-    return [item for item in fetched if item], errors
+    return [item for item in slots if item], errors
 
 
 def _chat_url() -> str:
@@ -281,11 +303,20 @@ def research(
     time_range: str | None = None,
     include_domains: list[str] | None = None,
     exclude_domains: list[str] | None = None,
+    progress_cb=None,
 ) -> ResearchOutcome:
-    """执行一次研究式检索，返回答案或证据包。"""
+    """执行一次研究式检索，返回答案或证据包；progress_cb 可选回调推送阶段与已就绪引用。"""
     started = time.monotonic()
     max_sources = max(1, min(int(max_sources or config.RESEARCH_MAX_SOURCES), 10))
     max_subqueries = max(1, min(int(max_subqueries or config.RESEARCH_MAX_SUBQUERIES), 5))
+
+    def _emit(event: str, data: dict) -> None:
+        if progress_cb is None:
+            return
+        try:
+            progress_cb(event, data)
+        except Exception:
+            pass
 
     outcome = ResearchOutcome(query=query)
     if not (query or "").strip():
@@ -293,6 +324,7 @@ def research(
         return outcome
 
     outcome.subqueries = decompose_query(query, max_subqueries)
+    _emit("subqueries", {"subqueries": outcome.subqueries})
     fused, search_errors = _search_candidates(
         outcome.subqueries,
         region=region,
@@ -303,6 +335,7 @@ def research(
         max_sources=max_sources,
     )
     outcome.errors.extend(search_errors)
+    _emit("searched", {"candidate_count": len(fused)})
     if not fused:
         outcome.elapsed_ms = int((time.monotonic() - started) * 1000)
         return outcome
@@ -312,7 +345,8 @@ def research(
     outcome.warnings.extend(rerank_warnings)
 
     candidates = reranked[: max_sources * 2]
-    fetched, fetch_errors = _fetch_candidates(candidates, max_sources)
+    _emit("fetch_start", {"total": len(candidates)})
+    fetched, fetch_errors = _fetch_candidates(candidates, max_sources, progress_cb=_emit)
     outcome.errors.extend(fetch_errors)
 
     citations: list[Citation] = []
@@ -348,6 +382,9 @@ def research(
         outcome.elapsed_ms = int((time.monotonic() - started) * 1000)
         return outcome
 
+    # 引用就绪后立即推送（LLM 生成可能耗时数十秒，界面可先展示证据列表）
+    _emit("citations_ready", {"citations": [asdict(c) for c in citations], "count": len(citations)})
+    _emit("llm_start", {"citation_count": len(citations), "llm_enabled": bool(config.RESEARCH_LLM_URL)})
     answer, llm_warnings = _llm_answer(query, citations)
     outcome.warnings.extend(llm_warnings)
     if answer:

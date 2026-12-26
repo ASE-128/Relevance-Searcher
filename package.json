@@ -1,0 +1,9 @@
+{
+  "name": "relevance-searcher-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web UI launcher for Relevance-Searcher (delegates to Python web_server.py; no Node dependencies)",
+  "scripts": {
+    "dev": "python web_server.py"
+  }
+}

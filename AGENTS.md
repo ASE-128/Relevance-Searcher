@@ -7,10 +7,10 @@
 在仓库根目录执行，使用 CPython 3.12（`runtime/python/python.exe` 或 PATH 上的 python）：
 
 ```bash
-python tests/test_units.py                 # 离线单测（32 条，约 0.05s）
+python tests/test_units.py                 # 离线单测（34 条，约 0.05s）
 python -m unittest discover -s tests -p test_units.py -k test_decode_utf8   # 单条测试
 python scripts/check_entry.py              # 入口可导入且恰好注册目标 6 个工具
-python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（102 条）
+python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（121 条，含 Web 服务 17 条）
 python tests/test_searcher_regression.py   # 联网回归，手动跑，不要放进提交路径
 ```
 
@@ -45,4 +45,5 @@ JS 子模块（与 Python 运行时无关）：`cd semantic-relevance; npm run b
 - SearXNG 显式传 `engines` 时不要再传 `categories`：SearXNG 会扩展到整类引擎，把慢源/验证码源拖进来导致每次卡满超时；`searxng_client.py` 已处理。
 - 8888 端口若残留多个 SearXNG `webapp.py` 进程（Windows `SO_REUSEADDR` 可同时监听），不同实例的引擎封禁状态会导致同查询结果随机漂移；调试验证前保持单实例。结束 SearXNG 进程时按 `Name -eq "python.exe"` 过滤，别让 PowerShell 匹配到自身命令行。
 - 运行 overlay 脚本用 `powershell -ExecutionPolicy Bypass -File scripts/apply-searxng-overlay.ps1`；脚本已带 UTF-8 BOM，勿去 BOM 或转无 BOM（PS 5.1 会把中文当 GBK 解析报错）。
+- Web 页面服务是独立入口 `web_server.py`（默认 `0.0.0.0:8765`，见 `WEB_PORT`），不要把它塞进 `server.py` 的 `MCP_TRANSPORT` 分支或 `http_server.py`：前者受 P3 测试约束不得拉起 Windows SearXNG，后者中间件会拦截所有非 `/healthz` 路径。Web 默认免 `WEB_TOKENS`（按 IP 限流保留），绝不能调用 `client_config.ensure_client_config()`。前端不可信文本只准走 `textContent`（严禁 `innerHTML` 拼接）。Web 前端约束为无圆角/无 emoji/无渐变（CSS 有全局 `border-radius: 0 !important` 兜底）且主字体为衬线，页面保持少提示文案（完成态自动隐藏进度面板）。流式接口 `/api/search/stream` 与 `/api/research/stream` 靠 `search_outcome` / `research` 的可选 `progress_cb` 驱动（流式搜索拆单引擎并传 `timeout_limit`），默认不传回调的路径必须保持不变。
 - `.gitattributes` 固定行尾：`hooks/*`、`*.sh` 必须 LF，`*.cmd`、`*.ps1` 必须 CRLF。不要批量转换行尾。

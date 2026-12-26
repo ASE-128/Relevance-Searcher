@@ -87,6 +87,12 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `MCP_HTTP_TOKENS` | 空 | 逗号分隔的 API token；每个 token 视为独立租户，支持 `Authorization: Bearer` 或 `X-API-Key` |
 | `MCP_HTTP_RATE_LIMIT_RPM` | `60` | 每租户每分钟请求上限（按 60s 滑动窗口，各 token 配额隔离） |
 | `MCP_HTTP_ALLOW_UNAUTHENTICATED` | `0` | 仅本地调试可设 `1` 跳过 token；生产/容器必须配置 `MCP_HTTP_TOKENS` |
+| `WEB_HOST` / `WEB_PORT` | `0.0.0.0` / `8765` | Web 页面服务监听地址与端口（避开 SearXNG 8888、MCP HTTP 8000） |
+| `WEB_TOKENS` | 空 | 逗号分隔 token；**默认留空即关闭令牌认证**，配置后开启 Bearer / `X-API-Key` 校验 |
+| `WEB_RATE_LIMIT_RPM` / `WEB_HEAVY_RPM` | `120` / `10` | 按 token（或免密时的客户端 IP）计数的普通 / 重型（research、crawl）每分钟配额 |
+| `WEB_MAX_CONCURRENT_HEAVY` | `2` | research 与 crawl 共享的最大并发任务数，超限返回 `429 {"error":"busy"}` |
+| `WEB_DEFAULT_MAX_RESULTS` / `WEB_SEARCH_MAX_RESULTS` | `15` / `20` | Web 搜索默认条数与单次上限（不影响 MCP 工具的默认 8 / 上限 15） |
+| `WEB_STREAM_SOURCE_TIMEOUT` | `4.5` | Web 流式搜索单引擎 SearXNG `timeout_limit` 秒数（慢源到点截断，不阻塞已返回来源） |
 
 不配置 SearXNG 时自动降级到 DuckDuckGo（CN 网络下仅 yandex 后端可用）。
 
@@ -276,6 +282,46 @@ $env:MCP_TRANSPORT="streamable-http"; $env:MCP_HTTP_TOKENS="token-alice,token-bo
 #### 结构化输出与工具注解
 
 6 个工具的 `outputSchema` 均为 `{"type":"object","properties":{"result":{"type":"string"}},"required":["result"]}`；MCP 客户端调用结果同时包含文本 `content` 和 `structuredContent: {"result": "..."}`。`search_format` 的 `result` 字符串本身仍是结果 JSON 数组。所有工具都声明 `readOnlyHint=true`、`destructiveHint=false`、`idempotentHint=true`、`openWorldHint=true`。
+
+### Web 页面服务（浏览器直接使用）
+
+独立于 MCP stdio / Streamable HTTP 的 Web 入口（`web_server.py`），零新增后端与前端构建依赖（复用 Starlette/uvicorn + 原生 HTML/CSS/JS），提供四个页面：
+
+- **搜索**：普通网页 / 学术搜索、区域、时间范围、排序、域名过滤、指定引擎；默认返回 15 条（可选 10/15/20）；每张结果卡片支持「抓取正文」抽屉阅读与分页，一键复制 LLM Markdown / JSON。
+- **研究**：复用 `research_engine` 的子查询拆解与引用抓取，展示可跳转的 `[n]` 引用、注入风险警告；未配置 `RESEARCH_LLM_URL` 时展示证据包模式；支持复制/导出 Markdown。
+- **批量搜索**：多行关键词并行检索、按查询分组展示。
+- **抓取 / 爬取**：多 URL 正文提取与同域 BFS 有界爬取，全部复用 `fetchguard` 的 SSRF / 大小 / robots 守卫。
+
+本地启动（Windows 一键脚本或直接 Python 3.12，支持 `--host` / `--port` 参数）：
+
+```cmd
+run-web.cmd
+runtime\python\python.exe web_server.py --port 8765
+```
+
+也可通过 npm 脚本启动（无需 `npm install`，脚本直接转调 `python web_server.py` 并透传 `--host`/`--port`）：
+
+```bash
+npm run dev -- --host 0.0.0.0 --port 8765
+```
+
+启动后浏览器打开 `http://<主机IP>:8765/`。本机 Windows 下启动时会自动探测并拉起 SearXNG（复用 8888 已有实例），**不会**修改 `mcp-clients.json`。默认免令牌（内网场景），保留按客户端 IP 的滑动窗口限流；后续需要令牌保护时设置 `WEB_TOKENS` 重启即可，前端会弹出令牌输入框并仅存入 `sessionStorage`。
+
+对外 REST 接口（前缀 `/api/`）：`GET /api/status`、`POST /api/search`、`POST /api/search/stream`（SSE 流式搜索）、`POST /api/search/multi`、`POST /api/fetch`、`POST /api/crawl`、`POST /api/research`、`POST /api/research/stream`（SSE 流式研究），以及免认证健康检查 `GET /healthz`。
+
+流式体验说明：
+- **搜索流 `/api/search/stream`**：把默认引擎组拆成单引擎并发请求，并为 SearXNG 传 `timeout_limit`（默认 4.5s）。哪个引擎先返回就先基于已返回候选做一次轻量融合并通过 `partial` 事件推送结果卡片；其余来源完成时持续发 `backend_done` 更新状态，最后推送 `result` 终版结果。前端支持随时「中止」并保留已接收的预览结果。
+- **研究流 `/api/research/stream`**：依次推送 `subqueries`（拆解完成即显示）、`searched`、`fetch_start` / `source_fetched`（逐页抓取进度日志）、`citations_ready`（LLM 生成前先渲染引用证据列表）、`llm_start` 与 `result`。
+- 不传 `progress_cb` 的 `search_outcome` 与 `research` 默认行为完全不变，MCP 工具与原有评测基线路径不受影响。
+
+容器内运行 Web 页面服务（覆盖默认 CMD；指定 `WEB_PORT=8000` 可直接复用镜像自带的 `/healthz` 健康检查）：
+
+```bash
+docker run --rm -p 8765:8000 \
+  -e WEB_PORT=8000 \
+  -e SEARXNG_URL="http://host.docker.internal:8888" \
+  relevance-searcher:2.0.0 python web_server.py
+```
 
 ### Docker（P3）
 

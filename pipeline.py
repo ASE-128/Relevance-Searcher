@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 import config
@@ -231,11 +231,20 @@ class WebSearcher:
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
         max_per_domain: int | None = None,
+        progress_cb=None,
     ) -> SearchOutcome:
-        """执行检索并返回结果与诊断信息；是 search_sync 的完整版本。"""
+        """执行检索并返回结果与诊断信息；progress_cb 可选回调 (event, data) 推送阶段与增量预览。"""
         started = time.monotonic()
         if not query.strip():
             return SearchOutcome()
+
+        def _notify(event: str, data: dict) -> None:
+            if progress_cb is None:
+                return
+            try:
+                progress_cb(event, data)
+            except Exception:
+                pass
 
         if rewrite:
             query = normalize_query(query)
@@ -259,18 +268,34 @@ class WebSearcher:
         language = _to_searxng_lang(region)
         fetch_count = max(20, max_results * 4)
         groups = self._engine_groups(language, categories, engines)
+        # 流式模式拆成单引擎并发 + 服务端 timeout_limit 截断：快引擎结果先到先预览，不被同组超时源拖住。
+        # 非流式（MCP / 默认调用）保持原有分组、超时与合并顺序完全不变。
+        stream_per_engine = progress_cb is not None and not engines
+        if stream_per_engine:
+            expanded: list[str] = []
+            for g in groups:
+                for part in str(g).split(","):
+                    part = part.strip()
+                    if part and part not in expanded:
+                        expanded.append(part)
+            if expanded:
+                groups = expanded
+        stream_timeout_limit = max(1.5, float(getattr(config, "WEB_STREAM_SOURCE_TIMEOUT", 4.5))) if stream_per_engine else None
+
         errors: list[str] = []
         backends: list[str] = []
         raw_groups: list[list[dict]] = []
 
         def _fetch_group(eg: str):
             try:
+                extra = {"timeout_limit": stream_timeout_limit} if stream_timeout_limit is not None else {}
                 raw = self._searxng.search(
                     query,
                     max_results=fetch_count,
                     language=language,
                     categories=categories,
                     engines=eg,
+                    **extra,
                 )
                 return eg, raw, None
             except Exception as exc:
@@ -294,12 +319,71 @@ class WebSearcher:
             except Exception as exc:
                 return f"backend:{backend.name}", [], exc
 
+        _notify("stage", {
+            "stage": "fetch", "groups": list(groups),
+            "commercial_backends": [b.name for b in commercial],
+        })
+
         with ThreadPoolExecutor(max_workers=max(1, len(groups) + len(commercial))) as executor:
             future_groups = [executor.submit(_fetch_group, eg) for eg in groups]
             future_commercial = [executor.submit(_fetch_commercial, b) for b in commercial]
-            fetched_groups = [f.result() for f in future_groups]
-            for fut in future_commercial:
-                bname, rows, exc = fut.result()
+            # 槽位按原始索引回填，保证下方汇总顺序与原实现完全一致；as_completed 只用于实时推送进度
+            c_slots: list = [None] * len(commercial)
+            g_slots: list = [None] * len(groups)
+            fut_map = {}
+            for i, f in enumerate(future_groups):
+                fut_map[f] = ("g", i, groups[i])
+            for i, f in enumerate(future_commercial):
+                fut_map[f] = ("c", i, f"backend:{commercial[i].name}")
+
+            sources_done = 0
+            sources_total = len(groups) + len(commercial)
+            for fut in as_completed(fut_map):
+                kind, idx, label = fut_map[fut]
+                try:
+                    slot = fut.result()
+                except Exception as exc:
+                    slot = (label, [], exc)
+                if kind == "g":
+                    g_slots[idx] = slot
+                else:
+                    c_slots[idx] = slot
+                sources_done += 1
+
+                _, rows, exc = slot
+                _notify("backend_done", {
+                    "source": label, "count": len(rows), "ok": exc is None,
+                    "sources_done": sources_done, "sources_total": sources_total,
+                    "elapsed_ms": int((time.monotonic() - started) * 1000),
+                })
+
+                # 慢源尚未返回时，先基于已返回来源做一轮轻量融合预览供流式界面展示
+                if (
+                    progress_cb is not None
+                    and sources_done < sources_total
+                    and any(s is not None and s[1] for s in (c_slots + g_slots))
+                ):
+                    try:
+                        partial_raw = [s[1] for s in (c_slots + g_slots) if s is not None and s[1]]
+                        partial = self.rank_candidates(
+                            partial_raw, query, max_results=max_results,
+                            categories=categories, dedup=dedup, time_range=time_range,
+                            sort_by=sort_by, include_domains=include_domains,
+                            exclude_domains=exclude_domains, max_per_domain=max_per_domain,
+                        ) if partial_raw else []
+                    except Exception:
+                        partial = []
+                    if partial:
+                        _notify("partial", {
+                            "results": partial,
+                            "sources_done": sources_done, "sources_total": sources_total,
+                            "elapsed_ms": int((time.monotonic() - started) * 1000),
+                        })
+            fetched_groups = [s for s in g_slots if s is not None]
+
+            # 保持原有汇总顺序：先商业后端，后引擎组
+            for slot in (s for s in c_slots if s is not None):
+                bname, rows, exc = slot
                 if exc is None:
                     raw_groups.append(rows)
                     backends.append(bname)
@@ -310,6 +394,8 @@ class WebSearcher:
                     errors.append(message)
                     log_event("backend_error", query=query_hash(query), backend=bname,
                               error=type(exc).__name__, detail=str(exc)[:200])
+
+        _notify("stage", {"stage": "ranking"})
         for eg, raw, exc in fetched_groups:
             if exc is None:
                 raw_groups.append(raw)

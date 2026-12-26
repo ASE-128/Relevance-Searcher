@@ -29,6 +29,7 @@ class SearXNGClient:
         language: str = "zh-CN",
         categories: str = "general",
         engines: str | None = None,
+        timeout_limit: float | None = None,
     ) -> list[dict]:
         """同步搜索 SearXNG，返回带来源元数据的 [{title, url, snippet, ...}]
 
@@ -49,8 +50,14 @@ class SearXNGClient:
         else:
             params["categories"] = categories
 
+        req_kwargs = {}
+        if timeout_limit is not None:
+            # SearXNG 服务端到点截断并返回已完成引擎的结果（max_request_timeout 封顶）
+            params["timeout_limit"] = str(timeout_limit)
+            req_kwargs["timeout"] = float(timeout_limit) + 2.0
+
         try:
-            resp = self._client.get(f"{self.base_url}/search", params=params)
+            resp = self._client.get(f"{self.base_url}/search", params=params, **req_kwargs)
             resp.raise_for_status()
             data = resp.json()
         except Exception as exc:

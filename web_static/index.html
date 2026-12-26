@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>相关性搜索 · Relevance-Searcher</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23022f2a'/%3E%3Cpath d='M10 7h8a5 5 0 0 1 2 9.6L23 25h-4l-2.6-7.5H13V25H10V7zm3 3v4.5h4a1.75 1.75 0 0 0 0-4.5h-4z' fill='%23f5f3ef'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">R</div>
+      <div class="brand-text">
+        <h1>相关性搜索</h1>
+        <p class="brand-sub">RELEVANCE SEARCHER</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="status-list">
+        <span class="status-item" id="pill-searxng"><i class="lamp lamp-idle"></i>SEARXNG 检测中</span>
+        <span class="status-item" id="pill-llm"><i class="lamp lamp-idle"></i>LLM 检测中</span>
+      </div>
+      <button id="btn-token" type="button" class="btn btn-outline btn-sm hidden">令牌设置</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="检索模式">
+    <button type="button" class="tab active" data-tab="search" role="tab" aria-selected="true">搜索</button>
+    <button type="button" class="tab" data-tab="research" role="tab" aria-selected="false">研究</button>
+    <button type="button" class="tab" data-tab="multi" role="tab" aria-selected="false">批量搜索</button>
+    <button type="button" class="tab" data-tab="fetch" role="tab" aria-selected="false">抓取 / 爬取</button>
+  </nav>
+
+  <main class="container">
+    <!-- 搜索 -->
+    <section id="panel-search" class="tab-panel">
+      <form id="form-search" class="search-block">
+        <div class="search-row">
+          <div class="search-input-wrap">
+            <span class="search-prefix" aria-hidden="true">/</span>
+            <input id="search-query" type="text" class="input input-search" placeholder="输入关键词" maxlength="500" autocomplete="off" required>
+          </div>
+          <button id="btn-search" type="submit" class="btn btn-solid btn-search">搜索</button>
+        </div>
+
+        <div class="filter-grid">
+          <label class="fcell">类别
+            <select id="search-category" class="select-bare">
+              <option value="general">普通网页</option>
+              <option value="science">学术搜索</option>
+            </select>
+          </label>
+          <label class="fcell">区域
+            <select id="search-region" class="select-bare">
+              <option value="cn-zh">中文 cn-zh</option>
+              <option value="us-en">英文 us-en</option>
+              <option value="wt-wt">全球 wt-wt</option>
+            </select>
+          </label>
+          <label class="fcell">时间
+            <select id="search-time-range" class="select-bare">
+              <option value="">不限时间</option>
+              <option value="24h">24 小时</option>
+              <option value="7d">7 天</option>
+              <option value="30d">30 天</option>
+            </select>
+          </label>
+          <label class="fcell">条数
+            <select id="search-max-results" class="select-bare">
+              <option value="10">10</option>
+              <option value="15" selected>15</option>
+              <option value="20">20</option>
+            </select>
+          </label>
+          <label class="fcell">排序
+            <select id="search-sort-by" class="select-bare">
+              <option value="relevance">相关度</option>
+              <option value="recency">时间新近度</option>
+            </select>
+          </label>
+          <label class="fcell">同域上限
+            <select id="search-max-per-domain" class="select-bare">
+              <option value="2" selected>2 条</option>
+              <option value="1">1 条</option>
+              <option value="3">3 条</option>
+              <option value="4">4 条</option>
+              <option value="5">5 条</option>
+            </select>
+          </label>
+        </div>
+
+        <details class="advanced">
+          <summary>高级筛选</summary>
+          <div class="advanced-grid">
+            <label class="span-2">指定引擎（逗号分隔）
+              <input id="search-engines" type="text" class="input" placeholder="如 bing,baidu,sogou">
+            </label>
+            <label class="span-2">包含域名（覆盖默认黑名单）
+              <input id="search-include-domains" type="text" class="input" placeholder="如 github.com,arxiv.org">
+            </label>
+            <label class="span-2">强制排除域名
+              <input id="search-exclude-domains" type="text" class="input" placeholder="如 zhihu.com">
+            </label>
+            <label class="check-line"><input id="search-dedup" type="checkbox" checked> URL 与标题去重</label>
+            <label class="check-line"><input id="search-rewrite" type="checkbox"> 查询归一（删填充词）</label>
+          </div>
+        </details>
+
+        <div id="search-history-wrap" class="history-row hidden">
+                    <div id="search-history" class="history-chips"></div>
+          <button id="btn-clear-history" type="button" class="btn-text">清除记录</button>
+        </div>
+      </form>
+
+      <!-- 搜索实时进度仪表面板 -->
+      <details id="search-progress" class="progress-box hidden" open>
+        <summary class="progress-summary">
+          <span class="cursor-block" id="sp-cursor"></span>
+          <span id="sp-stage" class="progress-stage">正在准备检索…</span>
+          <span id="sp-elapsed" class="mono-time">0.0s</span>
+          <span class="summary-hint">来源状态</span>
+        </summary>
+        <div class="progress-detail">
+          <div id="sp-segments" class="seg-bar"></div>
+          <div id="sp-sources" class="source-status-list"></div>
+        </div>
+      </details>
+
+      <div id="search-banner" class="banner hidden"></div>
+
+
+      <div id="search-toolbar" class="results-toolbar hidden">
+        <div class="toolbar-left">
+          <span id="st-summary" class="toolbar-summary"></span>
+          <span class="meta-actions">
+            <button id="btn-copy-md" type="button" class="btn btn-outline btn-xs">复制文本</button>
+            <button id="btn-copy-json" type="button" class="btn btn-outline btn-xs">复制 JSON</button>
+          </span>
+        </div>
+        <div class="toolbar-filter">
+          <input id="filter-text" type="text" class="input input-sm filter-input" placeholder="筛选当前结果">
+          <select id="filter-min-score" class="input input-sm filter-select">
+            <option value="0">全部分数</option>
+            <option value="0.6">分数 ≥ 0.6</option>
+            <option value="0.4">分数 ≥ 0.4</option>
+            <option value="0.2">分数 ≥ 0.2</option>
+          </select>
+          <span id="filter-count" class="filter-count"></span>
+        </div>
+      </div>
+
+      <div id="search-results" class="results-list"></div>
+    </section>
+
+    <!-- 研究 -->
+    <section id="panel-research" class="tab-panel hidden">
+      <form id="form-research" class="search-block">
+        <label class="field-caption" for="research-query">研究问题</label>
+        <textarea id="research-query" class="input" rows="3" maxlength="1000" placeholder="输入研究问题（多意图可用「；」「和」「对比」分隔，自动拆解子查询）" required></textarea>
+        <div class="filter-grid filter-grid-6">
+          <label class="fcell">来源数
+            <input id="research-max-sources" type="number" class="input-bare" value="5" min="1" max="10">
+          </label>
+          <label class="fcell">子查询上限
+            <input id="research-max-subqueries" type="number" class="input-bare" value="5" min="1" max="5">
+          </label>
+          <label class="fcell">证据长度
+            <input id="research-max-chars" type="number" class="input-bare" value="900" min="200" max="4000" step="100">
+          </label>
+          <label class="fcell">类别
+            <select id="research-category" class="select-bare">
+              <option value="general">网页</option>
+              <option value="science">学术</option>
+            </select>
+          </label>
+          <label class="fcell">时间
+            <select id="research-time-range" class="select-bare">
+              <option value="">不限</option>
+              <option value="24h">24 小时</option>
+              <option value="7d">7 天</option>
+              <option value="30d">30 天</option>
+            </select>
+          </label>
+          <label class="fcell">区域
+            <select id="research-region" class="select-bare">
+              <option value="cn-zh">中文</option>
+              <option value="us-en">英文</option>
+              <option value="wt-wt">全球</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button id="btn-research" type="submit" class="btn btn-solid">开始研究</button>
+          <button id="btn-research-cancel" type="button" class="btn btn-outline hidden">中止任务</button>
+        </div>
+      </form>
+
+      <div id="research-progress" class="terminal-progress hidden">
+        <div class="terminal-head">
+          <div class="terminal-stage">
+            <span class="cursor-block cursor-on-dark" id="rp-cursor"></span>
+            <span id="rp-stage">准备中…</span>
+          </div>
+          <span id="rp-elapsed" class="mono-time">0.0s</span>
+        </div>
+        <div class="seg-bar seg-dark" id="rp-segments"></div>
+        <div class="terminal-log" id="rp-log"></div>
+      </div>
+
+      <div id="research-subqueries" class="subquery-strip hidden"></div>
+      <div id="research-status-banner" class="banner hidden"></div>
+      <div id="research-result"></div>
+    </section>
+
+    <!-- 批量搜索 -->
+    <section id="panel-multi" class="tab-panel hidden">
+      <form id="form-multi" class="search-block">
+        <label class="field-caption" for="multi-queries">多组关键词（每行一个，单次最多 10 组，建议 2–5 组）</label>
+        <textarea id="multi-queries" class="input" rows="5" placeholder="关键词一&#10;关键词二&#10;关键词三" required></textarea>
+        <div class="filter-grid filter-grid-3">
+          <label class="fcell">每组条数
+            <select id="multi-max-results" class="select-bare">
+              <option value="5" selected>5 条</option>
+              <option value="8">8 条</option>
+              <option value="10">10 条</option>
+            </select>
+          </label>
+          <label class="fcell">区域
+            <select id="multi-region" class="select-bare">
+              <option value="cn-zh">中文</option>
+              <option value="us-en">英文</option>
+              <option value="wt-wt">全球</option>
+            </select>
+          </label>
+          <label class="fcell">时间范围
+            <select id="multi-time-range" class="select-bare">
+              <option value="">不限时间</option>
+              <option value="24h">24 小时</option>
+              <option value="7d">7 天</option>
+              <option value="30d">30 天</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button id="btn-multi" type="submit" class="btn btn-solid">并行搜索</button>
+        </div>
+      </form>
+      <div id="multi-banner" class="banner hidden"></div>
+      <div id="multi-results" class="results-list"></div>
+    </section>
+
+    <!-- 抓取 / 爬取 -->
+    <section id="panel-fetch" class="tab-panel hidden">
+      <form id="form-fetch" class="search-block">
+        <div class="mode-switch">
+          <label class="mode-option"><input type="radio" name="fetch-mode" value="fetch" checked> 抓取网页正文</label>
+          <label class="mode-option"><input type="radio" name="fetch-mode" value="crawl"> 同域有界爬取</label>
+        </div>
+        <div id="fetch-urls-wrap">
+          <label class="field-caption" for="fetch-urls">网页 URL（每行一个，单次最多 10 个）</label>
+          <textarea id="fetch-urls" class="input" rows="3" placeholder="https://example.com/article" required></textarea>
+        </div>
+        <div id="crawl-url-wrap" class="hidden">
+          <label class="field-caption" for="crawl-url">入口 URL（仅跟踪同域链接）</label>
+          <input id="crawl-url" type="url" class="input" placeholder="https://docs.example.com/">
+        </div>
+        <div class="filter-grid filter-grid-3">
+          <div id="crawl-params" class="contents hidden">
+            <label class="fcell">最大页数（1–20）
+              <input id="crawl-max-pages" type="number" class="input-bare" value="5" min="1" max="20">
+            </label>
+            <label class="fcell">最大深度（1–2）
+              <select id="crawl-max-depth" class="select-bare">
+                <option value="1" selected>1</option>
+                <option value="2">2</option>
+              </select>
+            </label>
+          </div>
+          <label class="fcell">字符上限
+            <select id="fetch-max-chars" class="select-bare">
+              <option value="4000" selected>4000</option>
+              <option value="8000">8000</option>
+              <option value="12000">12000</option>
+              <option value="20000">20000</option>
+            </select>
+          </label>
+          <label id="fetch-start-wrap" class="fcell">起始偏移
+            <input id="fetch-start-index" type="number" class="input-bare" value="0" min="0" step="500">
+          </label>
+          <label class="fcell">正文格式
+            <select id="fetch-format" class="select-bare">
+              <option value="text">纯文本</option>
+              <option value="markdown" selected>Markdown</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button id="btn-fetch" type="submit" class="btn btn-solid">开始抓取</button>
+        </div>
+      </form>
+      <div id="fetch-banner" class="banner hidden"></div>
+      <div id="fetch-results" class="results-list"></div>
+    </section>
+  </main>
+
+  <!-- 正文阅读抽屉 -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="drawer" class="drawer hidden" aria-label="网页正文阅读">
+    <div class="drawer-header">
+      <div class="drawer-title-wrap">
+        <div class="drawer-label">网页正文</div>
+        <a id="drawer-url" class="drawer-url" href="#" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+      <button id="btn-drawer-close" type="button" class="btn btn-outline btn-sm">关闭</button>
+    </div>
+    <div class="drawer-toolbar">
+      <select id="drawer-format" class="input input-sm">
+        <option value="text">纯文本</option>
+        <option value="markdown" selected>Markdown</option>
+      </select>
+      <select id="drawer-max-chars" class="input input-sm">
+        <option value="4000" selected>4000 字</option>
+        <option value="8000">8000 字</option>
+        <option value="12000">12000 字</option>
+        <option value="20000">20000 字</option>
+      </select>
+      <button id="btn-drawer-prev" type="button" class="btn btn-outline btn-sm" disabled>上一段</button>
+      <button id="btn-drawer-next" type="button" class="btn btn-outline btn-sm">下一段</button>
+      <button id="btn-drawer-copy" type="button" class="btn btn-outline btn-sm">复制正文</button>
+    </div>
+    <div class="drawer-body">
+      <div id="drawer-content" class="reader-text">加载中</div>
+    </div>
+  </aside>
+
+  <!-- 令牌弹窗 -->
+  <div id="modal-token" class="modal-backdrop hidden">
+    <div class="modal card-square">
+      <h2>访问令牌</h2>
+      <p class="muted-text">服务端已开启令牌认证，令牌仅保存在当前标签页。</p>
+      <input id="token-input" type="password" class="input" placeholder="粘贴访问令牌">
+      <div id="token-error" class="error-text hidden">令牌无效或服务端要求认证，请检查后重试。</div>
+      <div class="form-actions">
+        <button id="btn-token-save" type="button" class="btn btn-solid">保存</button>
+        <button id="btn-token-clear" type="button" class="btn btn-outline">清除</button>
+        <button id="btn-token-cancel" type="button" class="btn btn-outline">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
