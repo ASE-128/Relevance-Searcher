@@ -9,8 +9,8 @@
 ```bash
 python tests/test_units.py                 # 离线单测（32 条，约 0.05s）
 python -m unittest discover -s tests -p test_units.py -k test_decode_utf8   # 单条测试
-python scripts/check_entry.py              # 入口可导入且恰好注册 5 个工具
-python -m unittest discover -s tests -p "test_p*.py"  # P0–P2 离线测试（47 条）
+python scripts/check_entry.py              # 入口可导入且恰好注册目标 6 个工具
+python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（91 条）
 python tests/test_searcher_regression.py   # 联网回归，手动跑，不要放进提交路径
 ```
 
@@ -26,7 +26,9 @@ JS 子模块（与 Python 运行时无关）：`cd semantic-relevance; npm run b
 
 - `server.py` 中 `bootstrap.ensure_sys_path()` 必须先于任何第三方 import；embeddable Python 未启用 `site`，`_vendored/` 与 pywin32 子路径/ DLL 目录全靠它注入。
 - MCP 走 stdin/stdout：任何模块都不得往 stdout 打印诊断信息，一律用 stderr。启动的 SearXNG 已重定向到 DEVNULL。
-- 改工具签名/描述时同步 `server.py`（schema）与 `tools.py`（实现），并保持 5 个工具（`web_search` / `search_multi` / `search_format` / `fetch_page` / `research`）；pre-push 会断言数量。
+- 改工具签名/描述时同步 `server.py`（schema）与 `tools.py`（实现），并保持 6 个工具（`web_search` / `search_multi` / `search_format` / `fetch` / `crawl` / `research`）；pre-push 会断言精确工具集合。MCP 的 `fetch` 对应 `tools.fetch`，旧名 `tools.fetch_page` 仅为 Python 兼容别名。
+- 检索默认 RRF（`SEARCH_FUSION=rrf`、`SEARCH_RRF_WEIGHT=0.3`），按结果真实 `engine` 分桶融合；`max_per_domain` 已纳入缓存 key，改参数链路时同步 `_cache_key`。
+- 商业后端只在 `SEARCH_BACKENDS` 点名且配了 `BOCHA_API_KEY` / `TAVILY_API_KEY` 时启用（实现于 `backends.py`），不得破坏默认零 Key 路径。
 - `include_domains` 语义为“覆盖默认黑名单”（不是严格白名单），`exclude_domains` 为强制排除；两者实现于 `filters.py` 的 `DomainBlacklist.filter`。
 - 环境变量与共享上限只在 `config.py` 读取；工具入参规整只在 `tools.py` 的 `normalize_*`。
 - `searcher.py` 只是兼容外观层，新逻辑放 `pipeline.py` / `textutil.py` / `filters.py` / `scoring.py` / `formatting.py`。
@@ -38,4 +40,7 @@ JS 子模块（与 Python 运行时无关）：`cd semantic-relevance; npm run b
 - SearXNG 自带的是 Python **3.11**，不能拿来跑 MCP 服务器（`_vendored` 是 cp312 构建）。
 - `run-server.cmd` 先找 `runtime\python.exe`，但便携运行时实际在 `runtime\python\python.exe`；干净检出时会回退到 PATH 上的 python，所以 PATH 里要有 3.12。
 - `semantic-relevance/` 只是上游 JS/Vite 包，不是本服务器的评分实现。
+- SearXNG 显式传 `engines` 时不要再传 `categories`：SearXNG 会扩展到整类引擎，把慢源/验证码源拖进来导致每次卡满超时；`searxng_client.py` 已处理。
+- 8888 端口若残留多个 SearXNG `webapp.py` 进程（Windows `SO_REUSEADDR` 可同时监听），不同实例的引擎封禁状态会导致同查询结果随机漂移；调试验证前保持单实例。结束 SearXNG 进程时按 `Name -eq "python.exe"` 过滤，别让 PowerShell 匹配到自身命令行。
+- 运行 overlay 脚本用 `powershell -ExecutionPolicy Bypass -File scripts/apply-searxng-overlay.ps1`；脚本已带 UTF-8 BOM，勿去 BOM 或转无 BOM（PS 5.1 会把中文当 GBK 解析报错）。
 - `.gitattributes` 固定行尾：`hooks/*`、`*.sh` 必须 LF，`*.cmd`、`*.ps1` 必须 CRLF。不要批量转换行尾。

@@ -33,7 +33,7 @@ except ImportError:
         DDGS_AVAILABLE = False
 
 # 只列 SearXNG 真实存在且默认无需 API Key 的引擎。
-SCIENCE_ENGINES = "crossref,pubmed,semantic_scholar"
+SCIENCE_ENGINES = "crossref,pubmed,semantic_scholar,arxiv"
 
 @dataclass
 class SearchOutcome:
@@ -124,7 +124,8 @@ class WebSearcher:
 
     @staticmethod
     def _cache_key(query, max_results, region, categories, engines, time_range,
-                   dedup, rewrite, sort_by, include_domains, exclude_domains):
+                   dedup, rewrite, sort_by, include_domains, exclude_domains,
+                   max_per_domain=None):
         return (
             (query or "").strip().lower(),
             max_results,
@@ -137,6 +138,7 @@ class WebSearcher:
             sort_by,
             tuple(include_domains or ()),
             tuple(exclude_domains or ()),
+            None if max_per_domain is None else int(max_per_domain),
         )
 
     def _engine_groups(self, language: str, categories: str, engines: str | None) -> list[str]:
@@ -146,9 +148,10 @@ class WebSearcher:
             # 学术数据库 + bing 兜底；baidu/sogou 无 science 类别。
             return [SCIENCE_ENGINES, "bing"]
         if language in ("zh-CN", "zh-cn", "zh"):
-            # quark 的阿里 X5SEC 反爬在重复请求下必然触发验证，排除。
-            return ["baidu,sogou", "bing"]
-        return ["bing,yandex,searx"]
+            # quark 的阿里 X5SEC 反爬在重复请求下必然触发验证，排除；
+            # 国内/国际各一组控制 HTTP 调用数，RRF 阶段按真实 engine 分桶融合。
+            return ["baidu,sogou,360search", "bing,duckduckgo,brave"]
+        return ["bing,duckduckgo,brave"]
 
     def rank_candidates(
         self,
@@ -162,6 +165,7 @@ class WebSearcher:
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
         fusion: str | None = None,
+        max_per_domain: int | None = None,
     ) -> list[dict]:
         """对多组原始候选做融合与过滤排序；fusion 可显式指定以便同集对比评测。"""
         mode = (fusion or config.SEARCH_FUSION).lower()
@@ -175,7 +179,13 @@ class WebSearcher:
                         seen.add(url)
                         raw_batch.append(r)
         else:
-            raw_batch = rrf_fuse(raw_groups)
+            # 按结果携带的真实 engine 分桶（缺失时退回所在组号），恢复各引擎独立排名
+            buckets: dict[str, list[dict]] = {}
+            for gi, raw in enumerate(raw_groups):
+                for r in raw:
+                    eng = str(r.get("engine") or f"__group{gi}")
+                    buckets.setdefault(eng, []).append(r)
+            raw_batch = rrf_fuse(list(buckets.values()))
 
         results: list[dict] = []
         if raw_batch:
@@ -189,15 +199,20 @@ class WebSearcher:
                 results = self._rank_academic(filtered, query, max_results * 3)
             else:
                 ranked = self._relevance_scorer.filter_and_sort(
-                    filtered, query, min_score=0.12
+                    filtered, query, min_score=config.SEARCH_MIN_SCORE
                 )
+                if not ranked and filtered:
+                    # 严格阈值筛空时放宽重试一次，优先保留有主题词的候选
+                    ranked = self._relevance_scorer.filter_and_sort(
+                        filtered, query, min_score=config.SEARCH_RELAXED_MIN_SCORE
+                    )
                 results = (
                     ranked if mode == "lexical" else self._blend_relevance(ranked)
                 )
 
         if results:
             results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
-            results = self._diversify(results)
+            results = self._diversify(results, max_per_domain=max_per_domain)
             if len(results) > max_results:
                 results = results[:max_results]
         return results
@@ -215,6 +230,7 @@ class WebSearcher:
         sort_by: str = "relevance",
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
+        max_per_domain: int | None = None,
     ) -> SearchOutcome:
         """执行检索并返回结果与诊断信息；是 search_sync 的完整版本。"""
         started = time.monotonic()
@@ -227,6 +243,7 @@ class WebSearcher:
         key = self._cache_key(
             query, max_results, region, categories, engines, time_range,
             dedup, rewrite, sort_by, include_domains, exclude_domains,
+            max_per_domain,
         )
         cached = self._cache.get(key)
         if cached is not None:
@@ -246,7 +263,7 @@ class WebSearcher:
         backends: list[str] = []
         raw_groups: list[list[dict]] = []
 
-        for eg in groups:
+        def _fetch_group(eg: str):
             try:
                 raw = self._searxng.search(
                     query,
@@ -255,10 +272,51 @@ class WebSearcher:
                     categories=categories,
                     engines=eg,
                 )
+                return eg, raw, None
+            except Exception as exc:
+                return eg, [], exc
+
+        # 引擎组并发请求，避免两组串行超时叠加；按输入顺序收集保持确定性
+        try:
+            from backends import enabled_commercial_backends
+
+            commercial = enabled_commercial_backends()
+        except Exception as exc:
+            commercial = []
+            errors.append(f"商业后端配置异常：{type(exc).__name__}")
+
+        def _fetch_commercial(backend):
+            try:
+                rows = backend.search(
+                    query, max_results=fetch_count, region=region, time_range=time_range,
+                )
+                return f"backend:{backend.name}", rows, None
+            except Exception as exc:
+                return f"backend:{backend.name}", [], exc
+
+        with ThreadPoolExecutor(max_workers=max(1, len(groups) + len(commercial))) as executor:
+            future_groups = [executor.submit(_fetch_group, eg) for eg in groups]
+            future_commercial = [executor.submit(_fetch_commercial, b) for b in commercial]
+            fetched_groups = [f.result() for f in future_groups]
+            for fut in future_commercial:
+                bname, rows, exc = fut.result()
+                if exc is None:
+                    raw_groups.append(rows)
+                    backends.append(bname)
+                    log_event("backend_ok", query=query_hash(query), backend=bname, count=len(rows))
+                else:
+                    raw_groups.append([])
+                    message = f"{bname} {type(exc).__name__}: {str(exc)[:120]}"
+                    errors.append(message)
+                    log_event("backend_error", query=query_hash(query), backend=bname,
+                              error=type(exc).__name__, detail=str(exc)[:200])
+        for eg, raw, exc in fetched_groups:
+            if exc is None:
                 raw_groups.append(raw)
                 backends.append(eg)
                 log_event("backend_ok", query=query_hash(query), backend=eg, count=len(raw))
-            except Exception as exc:
+            else:
+                raw_groups.append([])
                 message = f"SearXNG[{eg}] {exc}"
                 errors.append(message)
                 log_event("backend_error", query=query_hash(query), backend=eg,
@@ -268,6 +326,7 @@ class WebSearcher:
             raw_groups, query, max_results=max_results, categories=categories,
             dedup=dedup, time_range=time_range, sort_by=sort_by,
             include_domains=include_domains, exclude_domains=exclude_domains,
+            max_per_domain=max_per_domain,
         )
 
         if results:
@@ -313,7 +372,7 @@ class WebSearcher:
                 results, query, min_score=0.05
             )
             results = _enrich_results(results, time_range=time_range, sort_by=sort_by)
-            results = self._diversify(results)
+            results = self._diversify(results, max_per_domain=max_per_domain)
             if len(results) > max_results:
                 results = results[:max_results]
             if results:
@@ -342,6 +401,7 @@ class WebSearcher:
         sort_by: str = "relevance",
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
+        max_per_domain: int | None = None,
     ) -> list[dict]:
         """兼容旧调用方：只返回结果列表。"""
         return self.search_outcome(
@@ -356,6 +416,7 @@ class WebSearcher:
             sort_by=sort_by,
             include_domains=include_domains,
             exclude_domains=exclude_domains,
+            max_per_domain=max_per_domain,
         ).results
 
     def search_multi_outcomes(
@@ -369,6 +430,7 @@ class WebSearcher:
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
         categories: str = "general",
+        max_per_domain: int | None = None,
     ) -> list[SearchOutcome]:
         """并行执行多组搜索，按输入顺序返回 outcome。"""
         if not queries:
@@ -392,6 +454,7 @@ class WebSearcher:
                 include_domains=include_domains,
                 exclude_domains=exclude_domains,
                 categories=categories,
+                max_per_domain=max_per_domain,
             )
             for q in queries
         ]
@@ -419,6 +482,7 @@ class WebSearcher:
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
         categories: str = "general",
+        max_per_domain: int | None = None,
     ) -> list[list[dict]]:
         """兼容旧调用方：只返回每组的结果列表。"""
         return [
@@ -433,6 +497,7 @@ class WebSearcher:
                 include_domains=include_domains,
                 exclude_domains=exclude_domains,
                 categories=categories,
+                max_per_domain=max_per_domain,
             )
         ]
 

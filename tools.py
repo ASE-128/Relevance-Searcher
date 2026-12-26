@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import config
+import crawler
 import formatting
 import research_engine
 import webpage
@@ -42,6 +43,7 @@ def normalize_search_args(
     sort_by: str = "relevance",
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> dict:
     """搜索类工具的入参规整（钳制上限、兜底非法枚举）"""
     cat = category if category in CATEGORIES else "general"
@@ -55,6 +57,7 @@ def normalize_search_args(
         "sort_by": "recency" if sort_by == "recency" else "relevance",
         "include_domains": _split_domains(include_domains),
         "exclude_domains": _split_domains(exclude_domains),
+        "max_per_domain": _clamp(max_per_domain, 1, 5, config.SEARCH_MAX_PER_DOMAIN),
         "heading": "学术搜索结果" if cat == "science" else "搜索结果",
     }
 
@@ -66,6 +69,7 @@ def normalize_multi_args(
     rewrite: bool = False,
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> dict:
     """多组搜索的入参规整"""
     return {
@@ -75,6 +79,7 @@ def normalize_multi_args(
         "rewrite": bool(rewrite),
         "include_domains": _split_domains(include_domains),
         "exclude_domains": _split_domains(exclude_domains),
+        "max_per_domain": _clamp(max_per_domain, 1, 5, config.SEARCH_MAX_PER_DOMAIN),
     }
 
 
@@ -90,6 +95,7 @@ def web_search(
     sort_by: str = "relevance",
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> str:
     """执行一次网页搜索并返回格式化文本"""
     if not query.strip():
@@ -97,7 +103,7 @@ def web_search(
 
     args = normalize_search_args(
         max_results, category, engines, time_range, dedup, rewrite, sort_by,
-        include_domains, exclude_domains,
+        include_domains, exclude_domains, max_per_domain,
     )
     outcome = searcher.search_outcome(
         query,
@@ -111,6 +117,7 @@ def web_search(
         sort_by=args["sort_by"],
         include_domains=args["include_domains"],
         exclude_domains=args["exclude_domains"],
+        max_per_domain=args["max_per_domain"],
     )
 
     if not outcome.results:
@@ -134,13 +141,15 @@ def search_multi(
     rewrite: bool = False,
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> str:
     """并行执行多组搜索并按查询分组渲染"""
     if not queries:
         return "搜索关键词列表为空。"
 
     args = normalize_multi_args(
-        max_results, engines, time_range, rewrite, include_domains, exclude_domains
+        max_results, engines, time_range, rewrite, include_domains, exclude_domains,
+        max_per_domain,
     )
     valid_queries = [q for q in queries if q.strip()]
     if not valid_queries:
@@ -155,6 +164,7 @@ def search_multi(
         rewrite=args["rewrite"],
         include_domains=args["include_domains"],
         exclude_domains=args["exclude_domains"],
+        max_per_domain=args["max_per_domain"],
     )
 
     output_parts = []
@@ -183,6 +193,7 @@ def search_format(
     sort_by: str = "relevance",
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> str:
     """执行一次搜索并返回 JSON 字符串"""
     if not query.strip():
@@ -190,7 +201,7 @@ def search_format(
 
     args = normalize_search_args(
         max_results, category, engines, time_range, dedup, rewrite, sort_by,
-        include_domains, exclude_domains,
+        include_domains, exclude_domains, max_per_domain,
     )
     outcome = searcher.search_outcome(
         query,
@@ -204,6 +215,7 @@ def search_format(
         sort_by=args["sort_by"],
         include_domains=args["include_domains"],
         exclude_domains=args["exclude_domains"],
+        max_per_domain=args["max_per_domain"],
     )
     return formatting.format_as_json(outcome.results)
 
@@ -221,7 +233,7 @@ def normalize_fetch_args(
     }
 
 
-def fetch_page(
+def fetch(
     url: str | list[str],
     max_chars: int = config.FETCH_MAX_CHARS,
     start_index: int = 0,
@@ -255,6 +267,62 @@ def fetch_page(
     if truncated:
         out += f"\n\n（仅抓取前 {config.FETCH_MAX_URLS} 个 URL）"
     return out
+
+
+def fetch_page(
+    url: str | list[str],
+    max_chars: int = config.FETCH_MAX_CHARS,
+    start_index: int = 0,
+    format: str = "text",
+) -> str:
+    """Python 侧兼容旧调用名；MCP 工具名为 fetch。"""
+    return fetch(url, max_chars, start_index, format)
+
+
+def normalize_crawl_args(
+    max_pages: int = 5,
+    max_depth: int = 1,
+    max_chars: int = config.FETCH_MAX_CHARS,
+    format: str = "markdown",
+) -> dict:
+    """crawl 入参规整：页数 1-20、深度 1-2、字符上限与格式兜底。"""
+    return {
+        "max_pages": _clamp(max_pages, 1, 20, 5),
+        "max_depth": _clamp(max_depth, 1, 2, 1),
+        "max_chars": webpage.clamp_max_chars(max_chars),
+        "format": "text" if str(format).lower() == "text" else "markdown",
+    }
+
+
+def crawl(
+    url: str,
+    max_pages: int = 5,
+    max_depth: int = 1,
+    max_chars: int = config.FETCH_MAX_CHARS,
+    format: str = "markdown",
+) -> str:
+    """同域有界抓取：从入口 URL 出发按深度抓取最多 max_pages 个页面。"""
+    if not url or not str(url).strip():
+        return "无效 URL：仅支持 http/https 链接。"
+    args = normalize_crawl_args(max_pages, max_depth, max_chars, format)
+    results = crawler.crawl(
+        str(url).strip(),
+        max_pages=args["max_pages"],
+        max_depth=args["max_depth"],
+        max_chars=args["max_chars"],
+        format=args["format"],
+    )
+    if not results:
+        return "未抓取到任何页面。"
+    items = []
+    for r in results:
+        body = r.get("text", "")
+        items.append({"url": r.get("url", ""), "text": body})
+    out = formatting.format_fetch_results(items)
+    return out + (
+        f"\n\n（共抓取 {len(results)} 页；深度上限 {args['max_depth']}，"
+        f"页数上限 {args['max_pages']}）"
+    )
 
 
 def normalize_research_args(

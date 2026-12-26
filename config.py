@@ -46,9 +46,18 @@ SEARCH_CACHE_SIZE = int(os.getenv("SEARCH_CACHE_SIZE", "128"))
 SEARCH_CONCURRENCY = int(os.getenv("SEARCH_CONCURRENCY", "3"))
 SEARCH_DEADLINE = float(os.getenv("SEARCH_DEADLINE", "30"))
 SEARCH_MAX_PER_DOMAIN = int(os.getenv("SEARCH_MAX_PER_DOMAIN", "2"))
-SEARCH_FUSION = os.getenv("SEARCH_FUSION", "lexical").lower()
-SEARCH_RRF_WEIGHT = float(os.getenv("SEARCH_RRF_WEIGHT", "0.7"))
+SEARCH_FUSION = os.getenv("SEARCH_FUSION", "rrf").lower()
+SEARCH_RRF_WEIGHT = float(os.getenv("SEARCH_RRF_WEIGHT", "0.3"))
+SEARCH_MIN_SCORE = float(os.getenv("SEARCH_MIN_SCORE", "0.12"))
+SEARCH_RELAXED_MIN_SCORE = float(os.getenv("SEARCH_RELAXED_MIN_SCORE", "0.05"))
 FETCH_MAX_URLS = int(os.getenv("FETCH_MAX_URLS", "10"))
+
+# ── 可选商业搜索后端（默认关闭，仅在 SEARCH_BACKENDS 点名且配了 Key 时启用） ──
+SEARCH_BACKENDS = os.getenv("SEARCH_BACKENDS", "searxng").strip()
+BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()
+BOCHA_TIMEOUT = float(os.getenv("BOCHA_TIMEOUT", "15"))
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
+TAVILY_TIMEOUT = float(os.getenv("TAVILY_TIMEOUT", "15"))
 
 # ── Research 层 ──
 RESEARCH_MAX_SOURCES = int(os.getenv("RESEARCH_MAX_SOURCES", "5"))

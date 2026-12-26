@@ -3,11 +3,12 @@
 本文件只做三件事：引导解释器 → 注册 MCP 工具 → 启动 stdio 服务。
 工具逻辑在 tools.py，网页抓取在 webpage.py，SearXNG 生命周期在 searxng_runtime.py。
 
-搜索降级链: SearXNG → DuckDuckGo → 空结果
+搜索降级链: SearXNG（可选并入已配置商业后端）→ DuckDuckGo → 空结果
 
 环境变量:
   SEARXNG_URL      本地 SearXNG 地址（默认 http://127.0.0.1:8888）
   SEARXNG_TIMEOUT  超时秒数（默认 15）
+  SEARCH_BACKENDS  启用的后端列表（默认 searxng；可追加 bocha / tavily）
 """
 
 # ── 第 0 步：解释器引导（必须先于任何第三方导入） ──
@@ -32,9 +33,8 @@ import tools  # noqa: E402
 # ── MCP 服务器 ──
 mcp = FastMCP(
     "Relevance-Searcher",
-    instructions="""相关性搜索引擎，集成 SearXNG 与 DuckDuckGo 双引擎降级链。
-支持普通网页搜索 (general) 和学术搜索 (science) 两种类别。
-默认返回格式化的 LLM 上下文文本，便于直接注入提示词。""",
+    instructions="""相关性搜索引擎，本地 SearXNG 多引擎聚合（默认 RRF 融合）与 DuckDuckGo 降级链。
+支持普通网页搜索 (general)、学术搜索 (science)、正文抓取、同域有界爬取与研究式检索。""",
 )
 
 
@@ -56,6 +56,7 @@ def web_search(
     sort_by: str = "relevance",
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> str:
     """执行一次网页搜索
 
@@ -64,20 +65,21 @@ def web_search(
         max_results: 返回结果数量（默认 8，最大 15）
         region: 区域（cn-zh / us-en / wt-wt，默认 cn-zh）
         category: 搜索类别（general 普通网页 / science 学术搜索）
-        engines: 指定 SearXNG 引擎，逗号分隔（如 baidu,sogou / bing,yandex），默认自动选择
+        engines: 指定 SearXNG 引擎，逗号分隔（如 baidu,sogou / bing），默认自动选择
         time_range: 时间范围 24h / 7d / 30d，默认不过滤（无日期的结果保留）
         dedup: 是否按 URL 归一 + 标题指纹去重，默认 True
         rewrite: 是否先做查询归一（删「今天/最新/有什么」等填充词），默认 False
         sort_by: 排序方式 relevance（默认）或 recency（按时间半衰期衰减）
         include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
+        max_per_domain: 每域名最多保留条数（默认 2，范围 1-5）
 
     Returns:
         格式化搜索结果文本（Markdown 格式，含域名/日期/相关度标签），可直接注入 LLM 上下文
     """
     return tools.web_search(
         query, max_results, region, category, engines, time_range, dedup, rewrite,
-        sort_by, include_domains, exclude_domains,
+        sort_by, include_domains, exclude_domains, max_per_domain,
     )
 
 
@@ -94,6 +96,7 @@ def search_multi(
     rewrite: bool = False,
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> str:
     """并行执行多组搜索
 
@@ -106,13 +109,14 @@ def search_multi(
         rewrite: 是否先做查询归一，默认 False
         include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
+        max_per_domain: 每域名最多保留条数（默认 2，范围 1-5）
 
     Returns:
         多组搜索结果（每组以 ## 标题分隔）
     """
     return tools.search_multi(
         queries, max_results, region, engines, time_range, rewrite,
-        include_domains, exclude_domains,
+        include_domains, exclude_domains, max_per_domain,
     )
 
 
@@ -132,6 +136,7 @@ def search_format(
     sort_by: str = "relevance",
     include_domains: str | None = None,
     exclude_domains: str | None = None,
+    max_per_domain: int | None = None,
 ) -> str:
     """执行搜索并以 JSON 格式返回原始结果
 
@@ -147,21 +152,22 @@ def search_format(
         sort_by: relevance（默认）或 recency
         include_domains: 允许覆盖黑名单的域名（逗号分隔）
         exclude_domains: 排除这些域名（逗号分隔）
+        max_per_domain: 每域名最多保留条数（默认 2，范围 1-5）
 
     Returns:
         JSON 格式的搜索结果 [{title, url, snippet, score, domain, date, engine, engine_rank, published_at}, ...]
     """
     return tools.search_format(
         query, max_results, region, category, engines, time_range, dedup, rewrite,
-        sort_by, include_domains, exclude_domains,
+        sort_by, include_domains, exclude_domains, max_per_domain,
     )
 
 
 @mcp.tool(
-    name="fetch_page",
+    name="fetch",
     description="根据一个或多个 URL 抓取网页并提取正文，供 LLM 直接阅读网页内容（通常配合 web_search 返回的链接使用）。",
 )
-def fetch_page(
+def fetch(
     url: str | list[str],
     max_chars: int = 4000,
     start_index: int = 0,
@@ -178,7 +184,33 @@ def fetch_page(
     Returns:
         网页标题 + 正文，或错误提示；批量时为逐 URL 分节的结果
     """
-    return tools.fetch_page(url, max_chars, start_index, format)
+    return tools.fetch(url, max_chars, start_index, format)
+
+
+@mcp.tool(
+    name="crawl",
+    description="从入口 URL 出发按同域限制抓取多个网页（BFS 有界深度/页数），复用抓取安全守卫，适合阅读站内文档或专栏。",
+)
+def crawl(
+    url: str,
+    max_pages: int = 5,
+    max_depth: int = 1,
+    max_chars: int = 4000,
+    format: str = "markdown",
+) -> str:
+    """同域有界爬取网页正文
+
+    Args:
+        url: 入口网页完整 URL（http/https），仅跟踪同域链接（不含跨站外链）
+        max_pages: 最多抓取页数（默认 5，范围 1-20）
+        max_depth: 最大链接深度（默认 1，范围 1-2）
+        max_chars: 每个页面返回正文的最大字符数（默认 4000，最大 20000）
+        format: markdown（默认，保留标题/链接/列表）或 text（纯文本）
+
+    Returns:
+        逐 URL 分节的正文结果与页数统计；单页失败不影响其他页
+    """
+    return tools.crawl(url, max_pages, max_depth, max_chars, format)
 
 
 @mcp.tool(

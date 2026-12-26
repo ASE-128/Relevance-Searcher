@@ -42,10 +42,12 @@ class SearXNGClient:
             "q": query,
             "format": "json",
             "language": language,
-            "categories": categories,
         }
         if engines:
+            # 显式指定 engines 时不传 categories：SearXNG 对两者同时传入会扩展到整类引擎
             params["engines"] = engines
+        else:
+            params["categories"] = categories
 
         try:
             resp = self._client.get(f"{self.base_url}/search", params=params)
@@ -70,9 +72,9 @@ class SearXNGClient:
                 engine = engines_field
             mapped.append(
                 {
-                    "title": r.get("title", ""),
-                    "url": r.get("url", ""),
-                    "snippet": _clean_snippet(r.get("content", "")),
+                    "title": r.get("title") or "",
+                    "url": r.get("url") or "",
+                    "snippet": _clean_snippet(r.get("content") or ""),
                     "engine": str(engine or ""),
                     "engine_rank": rank,
                     "published_at": r.get("publishedDate") or r.get("published_date") or "",
