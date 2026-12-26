@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import config
 import formatting
+import research_engine
 import webpage
 from pipeline import searcher
 
@@ -254,3 +255,48 @@ def fetch_page(
     if truncated:
         out += f"\n\n（仅抓取前 {config.FETCH_MAX_URLS} 个 URL）"
     return out
+
+
+def normalize_research_args(
+    max_sources: int = 5,
+    max_chars: int = 900,
+    max_subqueries: int = 5,
+    category: str = "general",
+) -> dict:
+    """研究工具入参规整：来源数、证据长度、子查询上限。"""
+    return {
+        "max_sources": _clamp(max_sources, 1, 10, 5),
+        "max_chars": _clamp(max_chars, 200, 4000, config.RESEARCH_EVIDENCE_CHARS),
+        "max_subqueries": _clamp(max_subqueries, 1, 5, 5),
+        "category": category if category in CATEGORIES else "general",
+    }
+
+
+def research(
+    query: str,
+    max_sources: int = 5,
+    max_chars: int = 900,
+    region: str = "cn-zh",
+    category: str = "general",
+    time_range: str | None = None,
+    max_subqueries: int = 5,
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
+) -> str:
+    """执行研究式检索：拆解查询、检索并抓取来源，返回答案或证据包。"""
+    if not query.strip():
+        return "研究查询为空。"
+
+    args = normalize_research_args(max_sources, max_chars, max_subqueries, category)
+    outcome = research_engine.research(
+        query,
+        max_sources=args["max_sources"],
+        max_subqueries=args["max_subqueries"],
+        evidence_chars=args["max_chars"],
+        region=region,
+        category=args["category"],
+        time_range=time_range or None,
+        include_domains=_split_domains(include_domains),
+        exclude_domains=_split_domains(exclude_domains),
+    )
+    return research_engine.render(outcome)

@@ -50,6 +50,22 @@ SEARCH_FUSION = os.getenv("SEARCH_FUSION", "lexical").lower()
 SEARCH_RRF_WEIGHT = float(os.getenv("SEARCH_RRF_WEIGHT", "0.7"))
 FETCH_MAX_URLS = int(os.getenv("FETCH_MAX_URLS", "10"))
 
+# ── Research 层 ──
+RESEARCH_MAX_SOURCES = int(os.getenv("RESEARCH_MAX_SOURCES", "5"))
+RESEARCH_MAX_SUBQUERIES = int(os.getenv("RESEARCH_MAX_SUBQUERIES", "5"))
+RESEARCH_FETCH_CONCURRENCY = int(os.getenv("RESEARCH_FETCH_CONCURRENCY", "3"))
+RESEARCH_FETCH_MAX_CHARS = int(os.getenv("RESEARCH_FETCH_MAX_CHARS", "8000"))
+RESEARCH_EVIDENCE_CHARS = int(os.getenv("RESEARCH_EVIDENCE_CHARS", "900"))
+RESEARCH_LLM_URL = os.getenv("RESEARCH_LLM_URL", "").strip()
+RESEARCH_LLM_API_KEY = os.getenv("RESEARCH_LLM_API_KEY", "").strip()
+RESEARCH_LLM_MODEL = os.getenv("RESEARCH_LLM_MODEL", "").strip()
+RESEARCH_LLM_TIMEOUT = float(os.getenv("RESEARCH_LLM_TIMEOUT", "60"))
+RESEARCH_RERANK = os.getenv("RESEARCH_RERANK", "0") not in ("0", "false", "False", "")
+EMBEDDING_API_URL = os.getenv("EMBEDDING_API_URL", "").strip()
+EMBEDDING_API_KEY = os.getenv("EMBEDDING_API_KEY", "").strip()
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "").strip()
+EMBEDDING_TIMEOUT = float(os.getenv("EMBEDDING_TIMEOUT", "30"))
+
 # ── 客户端配置 ──
 SERVER_NAME = "Relevance-Searcher"
 CLIENT_CONFIG_PATH = os.path.join(BASE_DIR, "mcp-clients.json")

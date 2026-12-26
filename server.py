@@ -181,6 +181,43 @@ def fetch_page(
     return tools.fetch_page(url, max_chars, start_index, format)
 
 
+@mcp.tool(
+    name="research",
+    description="研究式检索：拆解问题、并行搜索并抓取多个来源，返回带 [编号] 引用的答案或证据包。",
+)
+def research(
+    query: str,
+    max_sources: int = 5,
+    max_chars: int = 900,
+    region: str = "cn-zh",
+    category: str = "general",
+    time_range: str | None = None,
+    max_subqueries: int = 5,
+    include_domains: str | None = None,
+    exclude_domains: str | None = None,
+) -> str:
+    """执行研究式检索
+
+    Args:
+        query: 研究问题（可包含多个意图，会自动拆成 2-5 个子查询）
+        max_sources: 最多抓取并引用的来源数（默认 5，最大 10）
+        max_chars: 每条证据的最大字符数（默认 900，最大 4000）
+        region: 区域（cn-zh / us-en / wt-wt）
+        category: general 或 science
+        time_range: 24h / 7d / 30d，默认不过滤
+        max_subqueries: 子查询上限（默认 5）
+        include_domains: 只保留这些域名（逗号分隔）
+        exclude_domains: 排除这些域名（逗号分隔）
+
+    Returns:
+        带引用编号的答案；未配置 LLM 时返回可核验的证据包。所有网页内容均按不可信数据包裹。
+    """
+    return tools.research(
+        query, max_sources, max_chars, region, category, time_range,
+        max_subqueries, include_domains, exclude_domains,
+    )
+
+
 # ── 启动入口 ──
 
 def _warn_engine_config() -> None:

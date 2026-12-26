@@ -348,6 +348,7 @@ class WebSearcher:
         rewrite: bool = False,
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
+        categories: str = "general",
     ) -> list[SearchOutcome]:
         """并行执行多组搜索，按输入顺序返回 outcome。"""
         if not queries:
@@ -370,6 +371,7 @@ class WebSearcher:
                 rewrite=rewrite,
                 include_domains=include_domains,
                 exclude_domains=exclude_domains,
+                categories=categories,
             )
             for q in queries
         ]
@@ -396,6 +398,7 @@ class WebSearcher:
         rewrite: bool = False,
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
+        categories: str = "general",
     ) -> list[list[dict]]:
         """兼容旧调用方：只返回每组的结果列表。"""
         return [
@@ -409,6 +412,7 @@ class WebSearcher:
                 rewrite=rewrite,
                 include_domains=include_domains,
                 exclude_domains=exclude_domains,
+                categories=categories,
             )
         ]
 
