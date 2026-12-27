@@ -21,6 +21,7 @@
         <span class="status-item" id="pill-searxng"><i class="lamp lamp-idle"></i>SEARXNG 检测中</span>
         <span class="status-item" id="pill-llm"><i class="lamp lamp-idle"></i>LLM 检测中</span>
       </div>
+      <button id="btn-llm" type="button" class="btn btn-outline btn-sm">LLM 设置</button>
       <button id="btn-token" type="button" class="btn btn-outline btn-sm hidden">令牌设置</button>
     </div>
   </header>
@@ -345,6 +346,34 @@
         <button id="btn-token-save" type="button" class="btn btn-solid">保存</button>
         <button id="btn-token-clear" type="button" class="btn btn-outline">清除</button>
         <button id="btn-token-cancel" type="button" class="btn btn-outline">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DeepSeek LLM 配置弹窗 -->
+  <div id="modal-llm" class="modal-backdrop hidden">
+    <div class="modal card-square">
+      <h2>DeepSeek 模型设置</h2>
+      <p class="muted-text">用于「研究」生成带引用的答案。官方接口：https://api.deepseek.com</p>
+      <label class="field-caption" for="llm-model-select">模型</label>
+      <select id="llm-model-select" class="input">
+        <option value="deepseek-flash">deepseek-flash（V4.1 Flash，快速低耗，默认）</option>
+        <option value="deepseek-v4-pro">deepseek-v4-pro（V4 Pro，高推理上限）</option>
+      </select>
+      <label class="field-caption field-gap" for="llm-thinking-select">思考模式</label>
+      <select id="llm-thinking-select" class="input">
+        <option value="0">关闭（默认，生成答案更快）</option>
+        <option value="1">开启（深度推理，耗时与消耗更高）</option>
+      </select>
+      <label class="field-caption field-gap" for="llm-key-input">API Key</label>
+      <input id="llm-key-input" type="password" class="input" placeholder="留空则使用服务端 .env 的 Key，或粘贴 sk-..." autocomplete="off">
+      <p class="llm-hint">浏览器填写的 Key 只保存在本机浏览器 localStorage，随研究请求发给本服务，不写入服务端文件。也可在项目根目录 .env 写 DEEPSEEK_API_KEY 作为全局默认（MCP 同步生效）。</p>
+      <div id="llm-test-result" class="banner hidden"></div>
+      <div class="form-actions">
+        <button id="btn-llm-test" type="button" class="btn btn-outline">测试连接</button>
+        <button id="btn-llm-save" type="button" class="btn btn-solid">保存</button>
+        <button id="btn-llm-clear" type="button" class="btn btn-outline btn-sm">清除本地 Key</button>
+        <button id="btn-llm-cancel" type="button" class="btn btn-outline btn-sm">关闭</button>
       </div>
     </div>
   </div>

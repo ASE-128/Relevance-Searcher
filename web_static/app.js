@@ -5,9 +5,11 @@
   const $ = (id) => document.getElementById(id);
   const TOKEN_KEY = "rs_web_token";
   const HISTORY_KEY = "rs_search_history";
+  const LLM_KEY = "rs_deepseek_cfg";
 
   const state = {
     authRequired: false,
+    serverLlm: { configured: false, model: "" },
     allResults: [],
     llmMarkdown: "",
     searching: false,
@@ -152,8 +154,8 @@
   }
 
   // POST + fetch 流读取 SSE（支持 Authorization 头与 AbortController）
-  async function postSSE(path, body, handlers, signal) {
-    const headers = { "Content-Type": "application/json" };
+  async function postSSE(path, body, handlers, signal, extraHeaders) {
+    const headers = Object.assign({ "Content-Type": "application/json" }, extraHeaders || {});
     const tok = getToken();
     if (tok) headers["Authorization"] = "Bearer " + tok;
 
@@ -216,6 +218,115 @@
     if (serverError) throw new Error(serverError);
   }
 
+  // ── DeepSeek LLM 本地配置（仅存浏览器 localStorage，不入服务端文件） ──
+
+  function getLlmCfg() {
+    try {
+      const c = JSON.parse(localStorage.getItem(LLM_KEY) || "{}");
+      // 旧模型名 deepseek-chat / deepseek-reasoner 已于 2026-07 退役，自动迁移到新模型
+      let model = c.model;
+      if (model !== "deepseek-v4-pro" && model !== "deepseek-flash") {
+        if (model === "deepseek-reasoner" && c.thinking === undefined) c.thinking = true;
+        model = "deepseek-flash";
+      }
+      return {
+        key: typeof c.key === "string" ? c.key : "",
+        model,
+        thinking: Boolean(c.thinking),
+      };
+    } catch (_) {
+      return { key: "", model: "deepseek-flash", thinking: false };
+    }
+  }
+
+  function saveLlmCfgLocal(key, model, thinking) {
+    try {
+      localStorage.setItem(LLM_KEY, JSON.stringify({ key: key || "", model: model || "deepseek-flash", thinking: Boolean(thinking) }));
+    } catch (_) {}
+  }
+
+  function llmRequestHeaders() {
+    const cfg = getLlmCfg();
+    const h = { "X-LLM-Model": cfg.model, "X-LLM-Thinking": cfg.thinking ? "1" : "0" };
+    if (cfg.key) h["X-LLM-Key"] = cfg.key;
+    return h;
+  }
+
+  function refreshLlmStatus() {
+    const localCfg = getLlmCfg();
+    const active = Boolean(localCfg.key || state.serverLlm.configured);
+    const label = localCfg.key ? "LLM 已配 Key" : (state.serverLlm.configured ? "LLM 可用" : "LLM 未配置");
+    setLampItem($("pill-llm"), active ? "lamp-ok" : "lamp-idle", label);
+  }
+
+  function openLlmModal() {
+    const cfg = getLlmCfg();
+    $("llm-model-select").value = cfg.model;
+    $("llm-thinking-select").value = cfg.thinking ? "1" : "0";
+    $("llm-key-input").value = cfg.key;
+    $("llm-test-result").classList.add("hidden");
+    const baseHint = $("modal-llm").querySelector(".llm-hint");
+    if (baseHint && !baseHint.dataset.orig) baseHint.dataset.orig = baseHint.textContent;
+    if (baseHint) {
+      const serverNote = state.serverLlm.configured ? "服务端已通过 .env / 环境变量配置 DeepSeek（" + state.serverLlm.model + "），本机浏览器可不填 Key。" : "服务端 .env 尚未配置 Key。";
+      baseHint.textContent = serverNote + " " + (baseHint.dataset.orig || "");
+    }
+    $("modal-llm").classList.remove("hidden");
+  }
+
+  function closeLlmModal() {
+    $("modal-llm").classList.add("hidden");
+  }
+
+  $("btn-llm").addEventListener("click", openLlmModal);
+  $("pill-llm").style.cursor = "pointer";
+  $("pill-llm").title = "点击配置 DeepSeek LLM";
+  $("pill-llm").addEventListener("click", openLlmModal);
+  $("btn-llm-cancel").addEventListener("click", closeLlmModal);
+
+  $("btn-llm-save").addEventListener("click", () => {
+    const key = $("llm-key-input").value.trim();
+    const model = $("llm-model-select").value;
+    const thinking = $("llm-thinking-select").value === "1";
+    saveLlmCfgLocal(key, model, thinking);
+    closeLlmModal();
+    refreshLlmStatus();
+    toast(key ? "DeepSeek 配置已保存到本机浏览器" : "已清除浏览器 Key，将使用服务端默认配置");
+  });
+
+  $("btn-llm-clear").addEventListener("click", () => {
+    saveLlmCfgLocal("", $("llm-model-select").value, false);
+    $("llm-key-input").value = "";
+    refreshLlmStatus();
+    toast("已清除本机浏览器保存的 Key");
+  });
+
+  $("btn-llm-test").addEventListener("click", async () => {
+    const btn = $("btn-llm-test");
+    const out = $("llm-test-result");
+    const key = $("llm-key-input").value.trim();
+    const model = $("llm-model-select").value;
+    const thinking = $("llm-thinking-select").value === "1";
+    btn.disabled = true;
+    btn.textContent = "测试中…";
+    out.className = "banner llm-test-err";
+    out.classList.remove("hidden");
+    out.textContent = "正在测试 DeepSeek 连接…";
+    try {
+      const headers = { "X-LLM-Model": model, "X-LLM-Thinking": thinking ? "1" : "0" };
+      if (key) headers["X-LLM-Key"] = key;
+      const data = await apiFetch("/api/llm/test", { body: JSON.stringify({}), headers });
+      out.className = data.ok ? "banner llm-test-ok" : "banner llm-test-err";
+      out.textContent = data.message;
+    } catch (err) {
+      out.className = "banner llm-test-err";
+      out.textContent = err.message || String(err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "测试连接";
+    }
+  });
+
   // ── 顶部状态 ──
 
   function setLampItem(node, lampClass, text) {
@@ -239,7 +350,8 @@
       $("btn-token").classList.toggle("hidden", !(s.auth_required || getToken()));
 
       setLampItem($("pill-searxng"), s.searxng_ready ? "lamp-ok" : "lamp-warn", s.searxng_ready ? "SearXNG 正常" : "SearXNG 未连接");
-      setLampItem($("pill-llm"), s.llm_configured ? "lamp-ok" : "lamp-idle", s.llm_configured ? "LLM 已启用" : "LLM 未启用");
+      state.serverLlm = { configured: Boolean(s.llm_configured), model: s.llm_model || "" };
+      refreshLlmStatus();
 
       if (s.default_max_results) {
         const sel = $("search-max-results");
@@ -286,6 +398,7 @@
     if (e.key === "Escape") {
       closeDrawer();
       closeTokenModal();
+      closeLlmModal();
     }
   });
 
@@ -931,15 +1044,19 @@
           rpLog("引用证据整理完成，共 " + d.count + " 篇");
         },
         llm_start: (d) => {
-          $("rp-stage").textContent = d.llm_enabled ? "证据就绪，正在调用 LLM 生成答案…" : "证据包已生成，正在汇总输出…";
-          if (d.llm_enabled) rpLog("正在生成带引用的模型答案（可能需要数十秒）…");
+          const modelName = d.model || "DeepSeek";
+          $("rp-stage").textContent = d.llm_enabled ? "正在调用 " + modelName + " 生成答案…" : "正在汇总证据包…";
+          if (d.llm_enabled) rpLog("正在调用 " + modelName + " 生成带引用的模型答案…");
         },
         result: (data) => {
           $("research-result").style.opacity = "1";
           clear(resultBox);
           renderSubqueries(data.subqueries);
 
-          if (data.errors && data.errors.length) {
+          const llmWarnings = (!data.used_llm && data.warnings) ? data.warnings.filter((w) => String(w).includes("LLM")) : [];
+          if (llmWarnings.length) {
+            showBanner($("research-status-banner"), llmWarnings.join("；") + "。可点击右上角「LLM 设置」检查 Key 或测试连接。", "error");
+          } else if (data.errors && data.errors.length) {
             showBanner($("research-status-banner"), "部分来源抓取失败（已跳过）：" + data.errors.slice(0, 2).join("；"), "warn");
           } else {
             showBanner($("research-status-banner"), "");
@@ -947,7 +1064,7 @@
 
           if (data.answer) {
             const ans = el("div", "answer-block");
-            ans.appendChild(el("div", "answer-kicker", "研究答案 / ANSWER"));
+            ans.appendChild(el("div", "answer-kicker", data.llm_model ? ("研究答案 · " + data.llm_model) : "研究答案"));
             const bodyEl = el("div", "answer-body");
             const jump = (id) => {
               const t = document.getElementById("cite-" + id);
@@ -993,7 +1110,7 @@
           rpLog("研究流程结束");
           stopResearchProgress("done");
         },
-      });
+      }, controller.signal, llmRequestHeaders());
     } catch (err) {
       $("research-result").style.opacity = "1";
       if (err.name === "AbortError") {

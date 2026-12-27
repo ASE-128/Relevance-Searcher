@@ -75,7 +75,9 @@ SEARXNG_URL=http://127.0.0.1:8888 python server.py
 | `FETCH_RESPECT_ROBOTS` | `1` | 是否遵守 robots.txt（`0` 关闭） |
 | `RESEARCH_MAX_SOURCES` | `5` | `research` 默认抓取来源上限 |
 | `RESEARCH_MAX_SUBQUERIES` | `5` | `research` 默认子查询拆解上限 |
-| `RESEARCH_LLM_URL` | 空 | `research` 的答案生成 LLM 地址；留空时返回证据包 |
+| `RESEARCH_LLM_URL` | 空 | `research` 的答案生成 LLM 地址（OpenAI 兼容）；留空且未配 `DEEPSEEK_API_KEY` 时返回证据包 |
+| `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | 空 / `deepseek-flash` | DeepSeek 官方 Key 与模型（`deepseek-flash` / `deepseek-v4-pro`）；配置后无需再设 `RESEARCH_LLM_URL` |
+| `DEEPSEEK_THINKING` | `0` | DeepSeek V4 思考模式（`0` 关闭快速生成，`1` 开启深度推理） |
 | `RESEARCH_RERANK` | `0` | 是否启用 embedding 重排（需配置 `EMBEDDING_API_URL`） |
 | `SEARCH_FUSION` | `rrf` | 融合模式（默认 `rrf`，设 `lexical` 退回纯词法） |
 | `SEARCH_RRF_WEIGHT` | `0.3` | RRF 与词法分的混合权重（0.3 为当前基线不降点） |
@@ -306,6 +308,11 @@ npm run dev -- --host 0.0.0.0 --port 8765
 ```
 
 启动后浏览器打开 `http://<主机IP>:8765/`。本机 Windows 下启动时会自动探测并拉起 SearXNG（复用 8888 已有实例），**不会**修改 `mcp-clients.json`。默认免令牌（内网场景），保留按客户端 IP 的滑动窗口限流；后续需要令牌保护时设置 `WEB_TOKENS` 重启即可，前端会弹出令牌输入框并仅存入 `sessionStorage`。
+
+DeepSeek 模型答案配置（研究页默认由 DeepSeek 生成带 `[编号]` 引用的答案，未配置时退回证据包）：
+
+- 方式一（全局 / MCP 同步生效）：复制 `.env.example` 为项目根目录 `.env` 并填写 `DEEPSEEK_API_KEY=sk-...`（或设置同名环境变量），重启服务。`.env` 已加入 `.gitignore` 和 `.dockerignore`，不会提交或打进镜像。配置接口为 `https://api.deepseek.com`，默认模型 `deepseek-flash`（DeepSeek-V4.1 Flash，快且低耗；可选 `deepseek-v4-pro`）。思考模式通过 `DEEPSEEK_THINKING` 或弹窗「思考模式」开关控制，默认关闭以快速生成，开启时传 `thinking: {"type":"enabled"}` 并自动省略 `temperature`、放大 `max_tokens`。旧别名 `deepseek-chat` / `deepseek-reasoner` 已于 2026-07 退役，不再使用。
+- 方式二（仅浏览器本地使用，不写服务端文件）：点击页面右上角「LLM 设置」（或状态指示灯），粘贴 API Key 并选择模型，点「测试连接」可立即验证 Key 是否有效。Key 仅存在该浏览器 `localStorage`，随研究请求通过 `X-LLM-Key` 请求头传给本服务转发至 DeepSeek，服务端不保存、不回传、不打印。
 
 对外 REST 接口（前缀 `/api/`）：`GET /api/status`、`POST /api/search`、`POST /api/search/stream`（SSE 流式搜索）、`POST /api/search/multi`、`POST /api/fetch`、`POST /api/crawl`、`POST /api/research`、`POST /api/research/stream`（SSE 流式研究），以及免认证健康检查 `GET /healthz`。
 

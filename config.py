@@ -6,8 +6,36 @@
 from __future__ import annotations
 
 import os
+import re
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _load_dotenv(path: str | None = None) -> None:
+    """可选读取项目根目录 .env（KEY=VALUE），不覆盖已存在的真实环境变量。"""
+    env_path = path or os.path.join(BASE_DIR, ".env")
+    if not os.path.isfile(env_path):
+        return
+    try:
+        with open(env_path, encoding="utf-8-sig") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
+                if _ENV_KEY_RE.match(k):
+                    os.environ.setdefault(k, v)
+    except OSError:
+        pass
+
+
+_load_dotenv()
 
 # ── 本地 SearXNG 实例 ──
 SEARXNG_DIR = os.path.join(BASE_DIR, "SearXNGforWindows")
@@ -69,6 +97,12 @@ RESEARCH_LLM_URL = os.getenv("RESEARCH_LLM_URL", "").strip()
 RESEARCH_LLM_API_KEY = os.getenv("RESEARCH_LLM_API_KEY", "").strip()
 RESEARCH_LLM_MODEL = os.getenv("RESEARCH_LLM_MODEL", "").strip()
 RESEARCH_LLM_TIMEOUT = float(os.getenv("RESEARCH_LLM_TIMEOUT", "60"))
+# DeepSeek 官方默认配置：设置 DEEPSEEK_API_KEY（或写入 .env）即可同时开启 MCP research 与 Web 研究的模型答案
+DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip() or "https://api.deepseek.com"
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
+DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+# V4 系列思考模式默认由 thinking 开关控制；本地研究生成答案默认关闭思考以保证速度，可设 1 开启
+DEEPSEEK_THINKING = os.getenv("DEEPSEEK_THINKING", "0") not in ("0", "false", "False", "")
 RESEARCH_RERANK = os.getenv("RESEARCH_RERANK", "0") not in ("0", "false", "False", "")
 EMBEDDING_API_URL = os.getenv("EMBEDDING_API_URL", "").strip()
 EMBEDDING_API_KEY = os.getenv("EMBEDDING_API_KEY", "").strip()

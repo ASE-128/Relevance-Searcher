@@ -13,6 +13,14 @@
 """
 
 # ── 第 0 步：解释器引导（必须先于任何第三方导入） ──
+import os as _os
+import sys as _sys
+
+# 便携版 Python（._pth 模式）默认不含脚本所在目录，先手动注入项目根再 import bootstrap
+_SCRIPT_DIR = _os.path.dirname(_os.path.abspath(__file__))
+if _SCRIPT_DIR not in _sys.path:
+    _sys.path.insert(0, _SCRIPT_DIR)
+
 try:  # 包模式
     from .bootstrap import ensure_sys_path
 except ImportError:  # 脚本模式（python server.py / run-server.cmd）

@@ -6,6 +6,14 @@
 
 from __future__ import annotations
 
+# 便携版 Python（python312._pth）不会把脚本目录加入 sys.path，导入 bootstrap 前必须先注入项目根目录
+import os  # noqa: E402
+import sys  # noqa: E402
+
+_PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _PROJECT_DIR not in sys.path:
+    sys.path.insert(0, _PROJECT_DIR)
+
 try:  # 包模式
     from .bootstrap import ensure_sys_path
 except ImportError:  # 脚本模式
@@ -20,9 +28,7 @@ import functools  # noqa: E402
 import hashlib  # noqa: E402
 import hmac  # noqa: E402
 import json  # noqa: E402
-import os  # noqa: E402
 import re  # noqa: E402
-import sys  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 import traceback  # noqa: E402
@@ -192,7 +198,26 @@ def _prepare_research_params(body: dict, cfg):
     return params, None
 
 
-def _run_research_sync(params: dict, cfg, progress_cb=None) -> dict:
+def _llm_overrides_from_headers(request: Request) -> dict:
+    """从请求头提取浏览器端 LLM 覆盖参数；key 只在内存中透传，不写日志、不入返回值。"""
+    key = (request.headers.get("x-llm-key") or "").strip()[:300]
+    model = (request.headers.get("x-llm-model") or "").strip()
+    if model not in research_engine.DEEPSEEK_MODELS:
+        model = ""
+    thinking_raw = (request.headers.get("x-llm-thinking") or "").strip().lower()
+    out = {}
+    if key:
+        out["api_key"] = key
+    if model:
+        out["model"] = model
+    if thinking_raw in ("1", "true"):
+        out["thinking"] = True
+    elif thinking_raw in ("0", "false"):
+        out["thinking"] = False
+    return out
+
+
+def _run_research_sync(params: dict, cfg, progress_cb=None, llm_overrides: dict | None = None) -> dict:
     args = params["args"]
     kwargs = dict(
         max_sources=args["max_sources"],
@@ -206,12 +231,14 @@ def _run_research_sync(params: dict, cfg, progress_cb=None) -> dict:
     )
     if progress_cb is not None:
         kwargs["progress_cb"] = progress_cb
+    if llm_overrides:
+        kwargs["llm_options"] = llm_overrides
     started = time.monotonic()
     outcome = research_engine.research(params["query"], **kwargs)
     payload = dataclasses.asdict(outcome)
     payload["markdown"] = research_engine.render(outcome)
     payload["elapsed_ms"] = int((time.monotonic() - started) * 1000)
-    payload["llm_configured"] = bool(cfg.RESEARCH_LLM_URL)
+    payload["llm_configured"] = bool(outcome.llm_model)
     return payload
 
 
@@ -440,6 +467,7 @@ def create_web_app(config_module=None) -> Starlette:
 
     async def status(request: Request):
         searxng_ready = await run_in_threadpool(searxng_runtime.is_ready)
+        server_llm = research_engine.resolve_llm_settings()
         return JSONResponse({
             "status": "ok",
             "auth_required": bool(tokens),
@@ -448,8 +476,34 @@ def create_web_app(config_module=None) -> Starlette:
             "backends": cfg.SEARCH_BACKENDS,
             "default_max_results": cfg.WEB_DEFAULT_MAX_RESULTS,
             "max_results_limit": cfg.WEB_SEARCH_MAX_RESULTS,
-            "llm_configured": bool(cfg.RESEARCH_LLM_URL),
+            "llm_configured": bool(server_llm),
+            "llm_model": server_llm["model"] if server_llm else "",
+            "llm_provider": "deepseek",
         })
+
+    async def api_llm_test(request: Request):
+        overrides = _llm_overrides_from_headers(request)
+        # 允许请求体补充 key/model（非必需）
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                if not overrides.get("api_key") and isinstance(body.get("api_key"), str):
+                    overrides["api_key"] = body["api_key"].strip()[:300]
+                if not overrides.get("model") and body.get("model") in research_engine.DEEPSEEK_MODELS:
+                    overrides["model"] = body["model"]
+        except Exception:
+            pass
+        ok, message, model_used = await run_in_threadpool(
+            research_engine.test_llm_connection,
+            overrides.get("api_key"),
+            overrides.get("model"),
+            overrides.get("thinking"),
+        )
+        # 显式断言响应中绝不包含用户传入的 key
+        api_key_used = overrides.get("api_key", "")
+        if api_key_used and api_key_used in message:
+            message = message.replace(api_key_used, "***")
+        return JSONResponse({"ok": ok, "message": message, "model": model_used})
 
     # ── 搜索 ──
 
@@ -625,8 +679,9 @@ def create_web_app(config_module=None) -> Starlette:
             return err
         if not heavy_sem.acquire(blocking=False):
             return _json_error(429, "busy", "爬取/研究任务并发已满，请稍后再试。")
+        overrides = _llm_overrides_from_headers(request)
         try:
-            payload = await run_in_threadpool(_run_research_sync, params, cfg, None)
+            payload = await run_in_threadpool(_run_research_sync, params, cfg, None, overrides)
             return JSONResponse(payload)
         finally:
             heavy_sem.release()
@@ -638,11 +693,12 @@ def create_web_app(config_module=None) -> Starlette:
         params, err = _prepare_research_params(body, cfg)
         if err:
             return err
+        overrides = _llm_overrides_from_headers(request)
         if not heavy_sem.acquire(blocking=False):
             return _json_error(429, "busy", "爬取/研究任务并发已满，请稍后再试。")
         return await _sse_stream(
             request,
-            lambda push: _run_research_sync(params, cfg, push),
+            lambda push: _run_research_sync(params, cfg, push, overrides),
             on_close=heavy_sem.release,
         )
 
@@ -658,6 +714,7 @@ def create_web_app(config_module=None) -> Starlette:
         Route("/", index, methods=["GET"]),
         Route("/healthz", healthz, methods=["GET"]),
         Route("/api/status", _safe_route(status), methods=["GET"]),
+        Route("/api/llm/test", _safe_route(api_llm_test), methods=["POST"]),
         Route("/api/search", _safe_route(api_search), methods=["POST"]),
         Route("/api/search/stream", _safe_route(api_search_stream), methods=["POST"]),
         Route("/api/search/multi", _safe_route(api_search_multi), methods=["POST"]),

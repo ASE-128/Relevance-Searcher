@@ -69,6 +69,16 @@ class DecomposeTests(unittest.TestCase):
         )
         self.assertEqual(len(subs), 3)
 
+    def test_explicit_semicolon_list_splits_cleanly(self):
+        q = "生成式;人工智能;生成式人工智能;Gen AI;AI;Artificial Intelligence;"
+        subs = research_engine.decompose_query(q, 5)
+        self.assertEqual(subs, ["生成式", "人工智能", "生成式人工智能", "Gen AI", "AI"])
+        self.assertNotIn(";", subs[0])
+
+    def test_explicit_fullwidth_semicolon_and_dedup(self):
+        subs = research_engine.decompose_query("人工智能；AI；人工智能；机器学习", 5)
+        self.assertEqual(subs, ["人工智能", "AI", "机器学习"])
+
 
 class ResearchEvidenceTests(unittest.TestCase):
     def setUp(self):
@@ -89,8 +99,11 @@ class ResearchEvidenceTests(unittest.TestCase):
         self.fetch_patch.start()
         self.llm_patch = patch.object(config, "RESEARCH_LLM_URL", "")
         self.llm_patch.start()
+        self.ds_patch = patch.object(config, "DEEPSEEK_API_KEY", "")
+        self.ds_patch.start()
 
     def tearDown(self):
+        self.ds_patch.stop()
         self.llm_patch.stop()
         self.fetch_patch.stop()
         self.search_patch.stop()

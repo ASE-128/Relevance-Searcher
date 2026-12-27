@@ -20,3 +20,7 @@ runtime/
 
 # 注意：semantic-relevance/ 与 SearXNGforWindows/ 是 submodule，
 # 不要写进这里，否则 gitlink 无法登记。
+# 本地密钥配置（勿提交）
+.env
+.env.*
+!.env.example

@@ -275,7 +275,6 @@ class TestWebParamsAndErrors(WebAppTestBase):
 
 
 
-
 class TestWebStreamingSSE(unittest.TestCase):
     def _client(self, app):
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -379,6 +378,136 @@ class TestPerEngineStreamingRecall(unittest.TestCase):
         w.search_outcome("AI 助手", max_results=10)
         self.assertTrue(all(c[1] is None for c in calls))
         self.assertTrue(all(c[0] in ("baidu,sogou,360search", "bing,duckduckgo,brave") for c in calls))
+
+
+class TestPortableRuntimeBootstrap(unittest.TestCase):
+    def test_embeddable_runtime_can_bootstrap_web_and_mcp_modules(self):
+        import subprocess
+        import tempfile
+        rt_py = os.path.join(BASE, "runtime", "python", "python.exe")
+        if not os.path.isfile(rt_py):
+            self.skipTest("便携运行时未安装（CI/Linux 环境跳过）")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Web 入口用 --help 在 argparse 阶段正常退出（不启动服务、不触发网络与配置写入）
+            r_web = subprocess.run(
+                [rt_py, os.path.join(BASE, "web_server.py"), "--help"],
+                cwd=tmp, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_web.returncode, 0, "web_server.py portable launch failed:\n" + r_web.stderr[-800:])
+
+            # 2) server.py 只导入模块（不执行 main()，不触发 ensure_client_config 或 stdio 启动）
+            r_mcp = subprocess.run(
+                [rt_py, "-c", "import sys; sys.path.insert(0, r'%s'); import server; print('IMPORT_OK')" % BASE],
+                cwd=tmp, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_mcp.returncode, 0, "server.py portable import failed:\n" + r_mcp.stderr[-800:])
+            self.assertIn("IMPORT_OK", r_mcp.stdout)
+
+
+class TestDeepSeekLLMSupport(unittest.TestCase):
+    def setUp(self):
+        self.p_url = mock.patch.object(web_server.config, "RESEARCH_LLM_URL", "")
+        self.p_key = mock.patch.object(web_server.config, "DEEPSEEK_API_KEY", "")
+        self.p_ds_model = mock.patch.object(web_server.config, "DEEPSEEK_MODEL", "deepseek-flash")
+        self.p_think = mock.patch.object(web_server.config, "DEEPSEEK_THINKING", False)
+        for p in (self.p_url, self.p_key, self.p_ds_model, self.p_think):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_resolve_settings_from_deepseek_api_key(self):
+        import research_engine
+        with mock.patch.object(web_server.config, "DEEPSEEK_API_KEY", "sk-server-key"):
+            cfg = research_engine.resolve_llm_settings()
+            cfg_pro = research_engine.resolve_llm_settings(model="deepseek-v4-pro", thinking=True)
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["url"], "https://api.deepseek.com/chat/completions")
+        self.assertEqual(cfg["model"], "deepseek-flash")
+        # 服务端有 Key 时，页面只切换模型与思考开关也应生效
+        self.assertEqual(cfg_pro["model"], "deepseek-v4-pro")
+        self.assertTrue(cfg_pro["thinking_enabled"])
+
+    def test_v4_thinking_and_nonthinking_payloads(self):
+        import research_engine
+        captured = []
+
+        class FakeResp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "答案 [1]"}}]}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured.append((json, timeout))
+            return FakeResp()
+
+        citations = [Citation(id=1, url="https://example.com", title="来源", snippet="证据", subquery="q")]
+        with mock.patch.object(research_engine.httpx, "post", side_effect=fake_post):
+            ans_on, _ = research_engine._llm_answer("q", citations, {
+                "url": "https://api.deepseek.com/chat/completions", "api_key": "sk-secret-999999",
+                "model": "deepseek-v4-pro", "thinking_enabled": True, "timeout": 120.0,
+            })
+            ans_off, _ = research_engine._llm_answer("q", citations, {
+                "url": "https://api.deepseek.com/chat/completions", "api_key": "sk-secret-999999",
+                "model": "deepseek-flash", "thinking_enabled": False, "timeout": 60.0,
+            })
+        self.assertEqual(ans_on, "答案 [1]")
+        self.assertEqual(ans_off, "答案 [1]")
+        payload_on, timeout_on = captured[0]
+        self.assertEqual(payload_on["thinking"], {"type": "enabled"})
+        self.assertNotIn("temperature", payload_on)
+        self.assertGreaterEqual(payload_on["max_tokens"], 2048)
+        self.assertGreaterEqual(timeout_on, 120.0)
+
+        payload_off, _ = captured[1]
+        self.assertEqual(payload_off["thinking"], {"type": "disabled"})
+        self.assertEqual(payload_off["temperature"], 0.2)
+        self.assertEqual(payload_off["model"], "deepseek-flash")
+
+    def test_401_failure_reason_hides_api_key(self):
+        import httpx as real_httpx
+        import research_engine
+
+        req = real_httpx.Request("POST", "https://api.deepseek.com/chat/completions")
+        resp = real_httpx.Response(401, json={"error": {"message": "Authentication Fails: invalid token sk-leak-123456789"}}, request=req)
+        err = real_httpx.HTTPStatusError("401", request=req, response=resp)
+        with mock.patch.object(research_engine.httpx, "post", side_effect=err):
+            answer, warns = research_engine._llm_answer(
+                "q", [Citation(id=1, url="https://example.com", title="t", snippet="s", subquery="q")],
+                {"url": "https://api.deepseek.com/chat/completions", "api_key": "sk-leak-123456789", "model": "deepseek-flash", "thinking_enabled": False, "timeout": 30},
+            )
+        self.assertIsNone(answer)
+        self.assertIn("401", warns[0])
+        self.assertNotIn("sk-leak-123456789", warns[0])
+        self.assertIn("***", warns[0])
+
+    def test_llm_test_endpoint_and_key_not_leaked(self):
+        app = web_server.create_web_app(_make_cfg())
+        with mock.patch.object(web_server.research_engine, "test_llm_connection", return_value=(False, "连接失败：API Key 无效或未授权 (HTTP 401)", "deepseek-flash")) as m:
+            async def run():
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+                    r = await c.post("/api/llm/test", json={}, headers={"X-LLM-Key": "sk-web-test-123456", "X-LLM-Model": "deepseek-flash", "X-LLM-Thinking": "1"})
+                    self.assertEqual(r.status_code, 200)
+                    self.assertFalse(r.json()["ok"])
+                    self.assertNotIn("sk-web-test-123456", r.text)
+            asyncio.run(run())
+        m.assert_called_once_with("sk-web-test-123456", "deepseek-flash", True)
+
+    def test_research_passes_llm_headers_and_filters_model_allowlist(self):
+        outcome = ResearchOutcome(query="研究", llm_model="deepseek-flash")
+        app = web_server.create_web_app(_make_cfg())
+        with mock.patch.object(web_server.research_engine, "research", return_value=outcome) as m:
+            async def run():
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+                    r = await c.post("/api/research", json={"query": "研究"}, headers={"X-LLM-Key": "sk-secret-abcdef123", "X-LLM-Model": "gpt-4o", "X-LLM-Thinking": "0"})
+                    self.assertEqual(r.status_code, 200)
+                    self.assertNotIn("sk-secret-abcdef123", r.text)
+            asyncio.run(run())
+        opts = m.call_args.kwargs.get("llm_options", {})
+        self.assertEqual(opts.get("api_key"), "sk-secret-abcdef123")
+        self.assertNotIn("model", opts)
+        self.assertIs(opts.get("thinking"), False)
 
 
 if __name__ == "__main__":
