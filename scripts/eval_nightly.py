@@ -135,9 +135,14 @@ def main() -> int:
     parser.add_argument("--queries", default="tests/eval/golden_queries.jsonl")
     parser.add_argument("--baseline", default="tests/eval/ci_baseline.json")
     parser.add_argument("--output", help="完整评估报告输出路径")
-    parser.add_argument("--max-ndcg-drop", type=float, default=0.05)
-    parser.add_argument("--max-p95-ms", type=float, default=15000)
+    parser.add_argument("--max-ndcg-drop", type=float, default=float(os.environ.get("EVAL_MAX_NDCG_DROP", "0.05")))
+    parser.add_argument("--max-p95-ms", type=float, default=float(os.environ.get("EVAL_MAX_P95_MS", "15000")))
     parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument(
+        "--report-only",
+        action="store_true",
+        help="计算并记录门禁结果到报告 JSON，但即使门禁不通过也返回退出码 0（用于定时任务防上游波动误报）",
+    )
     parser.add_argument("--write-baseline", help="把本次摘要写入基线文件后退出（不做门禁）")
     args = parser.parse_args()
 
@@ -165,7 +170,10 @@ def main() -> int:
 
     print(json.dumps(gate, ensure_ascii=False, indent=2))
     for msg in gate["failures"]:
-        print(f"[eval_gate] FAIL: {msg}", file=sys.stderr)
+        tag = "WARN (report-only)" if args.report_only else "FAIL"
+        print(f"[eval_gate] {tag}: {msg}", file=sys.stderr)
+    if args.report_only:
+        return 0
     return 0 if gate["ok"] else 1
 
 

@@ -170,6 +170,30 @@ class TestP3EvalGate(unittest.TestCase):
         self.assertTrue(all(r["latency_ms"] >= 0 for r in report["rows"]))
         self.assertIn("ndcg@10", report)
 
+    def test_report_only_vs_enforced_gate_exit_codes(self):
+        import tempfile
+        from scripts import eval_nightly
+
+        fake_report = {"count": 1, "ndcg@10": 0.1, "mrr": 0.1, "recall@20": 0.1, "p95_latency_ms": 100, "rows": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            base_p = os.path.join(tmp, "base.json")
+            out_p = os.path.join(tmp, "report.json")
+            with open(base_p, "w", encoding="utf-8") as f:
+                json.dump({"ndcg@10": 0.5}, f)
+
+            with mock.patch.object(eval_nightly, "load_cases", return_value=[{"query": "q"}]), \
+                 mock.patch.object(eval_nightly, "run_evaluation", return_value=dict(fake_report)), \
+                 mock.patch.object(sys, "argv", ["eval_nightly.py", "--baseline", base_p, "--output", out_p, "--report-only"]):
+                self.assertEqual(eval_nightly.main(), 0)
+            saved = json.load(open(out_p, encoding="utf-8"))
+            self.assertFalse(saved["gate"]["ok"])
+            self.assertTrue(saved["gate"]["failures"])
+
+            with mock.patch.object(eval_nightly, "load_cases", return_value=[{"query": "q"}]), \
+                 mock.patch.object(eval_nightly, "run_evaluation", return_value=dict(fake_report)), \
+                 mock.patch.object(sys, "argv", ["eval_nightly.py", "--baseline", base_p, "--output", out_p]):
+                self.assertEqual(eval_nightly.main(), 1)
+
 
 class TestP3MainTransportSelection(unittest.TestCase):
     def test_stdio_main_keeps_original_startup_sequence(self):

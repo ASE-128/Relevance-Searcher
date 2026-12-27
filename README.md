@@ -361,6 +361,11 @@ mcp-publisher publish
 
 `scripts/eval_nightly.py` 跑 50 条 golden queries 的生产 `searcher.search_sync` 路径，计算 nDCG@10 / MRR / Recall@20 与单查询端到端延迟 p95。门禁规则：nDCG@10 相对基线下降**超过 5%**（恰好 5% 通过），或 p95 超过目标（默认 15000 ms）时退出码为 1。
 
+定时与手动触发的区别：
+- `workflow_dispatch`（手动触发）严格执行质量与延迟门禁，可通过输入参数 `max_ndcg_drop` / `max_p95_ms` 或仓库变量 `EVAL_MAX_NDCG_DROP` 调整阈值。
+- `schedule`（每天定时）跑的是未变更的同一 commit，但真实搜索引擎在云端机房的返回结果会波动（曾出现基线 0.2961 降到 0.2199、相对波动 25.7% 而代码零改动）。因此定时任务默认传 `--report-only`：**把门禁结果完整写入 `nightly-report.json`、生成 GitHub Step Summary 指标表并上传 artifact，但不以退出码判红 workflow**。需要恢复定时严格门禁时，在仓库 Settings → Secrets and variables → Actions → Variables 设置 `EVAL_SCHEDULE_ENFORCE=1`，并建议先用 GitHub 云端环境重算同池基线或设置 `EVAL_MAX_NDCG_DROP`。
+- 容器冒烟检查（MCP `/mcp` 401 与 Web `/` 首页）失败时会自动打印 `docker logs`，并用 `curl --retry --retry-all-errors` 容忍 docker-proxy 启动初期的瞬时连接重置。
+
 ```bash
 python scripts/eval_nightly.py --baseline tests/eval/ci_baseline.json --output nightly-report.json
 # 仅在确认基线环境变更后有意刷新基线：

@@ -13,6 +13,10 @@ on:
         description: "p95 latency gate target (ms)"
         default: "15000"
         required: false
+      max_ndcg_drop:
+        description: "Max allowed relative nDCG@10 drop vs baseline (e.g. 0.05)"
+        default: "0.05"
+        required: false
 
 permissions:
   contents: read
@@ -32,7 +36,7 @@ jobs:
           SEARXNG_AUTOSTART: "0"
         run: |
           python scripts/check_entry.py
-          for pat in test_units.py test_p0.py test_p1.py test_p2.py test_backends.py test_crawl.py test_eval_metrics.py test_p3.py; do
+          for pat in test_units.py test_p0.py test_p1.py test_p2.py test_backends.py test_crawl.py test_eval_metrics.py test_p3.py test_web.py; do
             python -m unittest discover -s tests -p "$pat" || exit 1
           done
       - name: Validate server.json against official MCP Registry schema
@@ -46,14 +50,49 @@ jobs:
       - name: Smoke test container Streamable HTTP auth boundary
         run: |
           docker run -d --name rs-ci -e MCP_HTTP_TOKENS=ci-secret-token -p 18080:8000 relevance-searcher:ci
-          trap 'docker rm -f rs-ci >/dev/null 2>&1 || true' EXIT
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null; then break; fi
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              docker ps -a --filter name=rs-ci || true
+              docker logs rs-ci 2>&1 || true
+            fi
+            docker rm -f rs-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          ready=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then ready=1; break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' rs-ci 2>/dev/null || echo false)" != "true" ]; then break; fi
             sleep 1
           done
-          code=$(curl -sS -o /tmp/unauth.json -w '%{http_code}' -X POST http://127.0.0.1:18080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')
+          if [ "$ready" != "1" ]; then
+            echo "Container failed to become healthy within 45s (or exited early)" >&2
+            exit 1
+          fi
+          code=$(curl -sS --retry 6 --retry-all-errors --retry-delay 2 --max-time 20 -o /tmp/unauth.json -w '%{http_code}' -X POST http://127.0.0.1:18080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')
           test "$code" = "401"
           grep -q 'unauthorized' /tmp/unauth.json
+
+      - name: Smoke test container Web UI endpoint
+        run: |
+          docker run -d --name rs-web-ci -e WEB_PORT=8000 -e SEARXNG_AUTOSTART=0 -p 18081:8000 relevance-searcher:ci python web_server.py
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              docker ps -a --filter name=rs-web-ci || true
+              docker logs rs-web-ci 2>&1 || true
+            fi
+            docker rm -f rs-web-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          ok=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1; then ok=1; break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' rs-web-ci 2>/dev/null || echo false)" != "true" ]; then break; fi
+            sleep 1
+          done
+          test "$ok" = "1"
+          curl -fsS http://127.0.0.1:18081/ | grep -q '相关性搜索'
 
   nightly-eval:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -83,11 +122,51 @@ jobs:
           SEARXNG_AUTOSTART: "0"
         run: |
           TARGET_MS="${{ github.event.inputs.max_p95_ms || vars.EVAL_MAX_P95_MS || '15000' }}"
+          NDCG_DROP="${{ github.event.inputs.max_ndcg_drop || vars.EVAL_MAX_NDCG_DROP || '0.05' }}"
+          EXTRA=()
+          # 定时任务面对上游引擎实时结果漂移：默认只记录报告不判红；手动触发仍执行严格门禁
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ vars.EVAL_SCHEDULE_ENFORCE }}" != "1" ]; then
+            EXTRA+=(--report-only)
+          fi
           python scripts/eval_nightly.py \
             --baseline tests/eval/ci_baseline.json \
             --output nightly-report.json \
-            --max-ndcg-drop 0.05 \
-            --max-p95-ms "$TARGET_MS"
+            --max-ndcg-drop "$NDCG_DROP" \
+            --max-p95-ms "$TARGET_MS" \
+            "${EXTRA[@]}"
+      - name: Write evaluation summary to job summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os
+          path = "nightly-report.json"
+          if not os.path.exists(path):
+              raise SystemExit(0)
+          r = json.load(open(path, encoding="utf-8"))
+          g = r.get("gate", {})
+          summary = [
+              "## Nightly Evaluation Report",
+              "",
+              "| Metric | Value |",
+              "| --- | --- |",
+              f"| Queries | {r.get('count')} |",
+              f"| nDCG@10 | {r.get('ndcg@10')} |",
+              f"| Baseline nDCG@10 | {g.get('baseline_ndcg_at_10')} |",
+              f"| Relative nDCG delta | {g.get('ndcg_relative_delta')} |",
+              f"| MRR | {r.get('mrr')} |",
+              f"| Recall@20 | {r.get('recall@20')} |",
+              f"| p95 latency (ms) | {g.get('p95_latency_ms')} |",
+              f"| Gate ok | {g.get('ok')} |",
+              "",
+          ]
+          failures = g.get("failures") or []
+          if failures:
+              summary.append("Gate notes: " + "；".join(str(x) for x in failures))
+              summary.append("")
+          summary.append("定时任务默认仅记录指标（--report-only）；手动触发执行严格门禁。仓库变量 `EVAL_SCHEDULE_ENFORCE=1` 可恢复定时严格门禁。")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(summary) + "\n")
+          PY
       - name: Upload nightly evaluation report
         if: always()
         uses: actions/upload-artifact@v4
