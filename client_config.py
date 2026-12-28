@@ -15,7 +15,7 @@ def build_entry(base_dir: str | None = None) -> dict:
         "type": "stdio",
         "command": "cmd.exe",
         "args": ["/c", os.path.join(base, "run-server.cmd")],
-        "env": {"SEARXNG_URL": config.SEARXNG_URL},
+        "env": {} if config.SEARCH_MODE == "direct" else {"SEARXNG_URL": config.SEARXNG_URL},
     }
 
 

@@ -349,7 +349,11 @@
       state.authRequired = Boolean(s.auth_required);
       $("btn-token").classList.toggle("hidden", !(s.auth_required || getToken()));
 
-      setLampItem($("pill-searxng"), s.searxng_ready ? "lamp-ok" : "lamp-warn", s.searxng_ready ? "SearXNG 正常" : "SearXNG 未连接");
+      if (s.search_mode === "direct") {
+        setLampItem($("pill-searxng"), "lamp-ok", "直连模式");
+      } else {
+        setLampItem($("pill-searxng"), s.searxng_ready ? "lamp-ok" : "lamp-warn", s.searxng_ready ? "SearXNG 正常" : "SearXNG 未连接");
+      }
       state.serverLlm = { configured: Boolean(s.llm_configured), model: s.llm_model || "" };
       refreshLlmStatus();
 

@@ -80,6 +80,32 @@ SEARCH_MIN_SCORE = float(os.getenv("SEARCH_MIN_SCORE", "0.12"))
 SEARCH_RELAXED_MIN_SCORE = float(os.getenv("SEARCH_RELAXED_MIN_SCORE", "0.05"))
 FETCH_MAX_URLS = int(os.getenv("FETCH_MAX_URLS", "10"))
 
+# ── 直连搜索模式（SEARCH_MODE=direct 时不依赖本地 SearXNG 服务，默认仍为 searxng） ──
+SEARCH_MODE = os.getenv("SEARCH_MODE", "searxng").strip().lower() or "searxng"
+DIRECT_PROVIDER_TIMEOUT = float(os.getenv("DIRECT_PROVIDER_TIMEOUT", "8"))
+DIRECT_MIN_INTERVAL = float(os.getenv("DIRECT_MIN_INTERVAL", "1.0"))
+DIRECT_PROVIDER_COOLDOWN = float(os.getenv("DIRECT_PROVIDER_COOLDOWN", "60"))
+DIRECT_CAPTCHA_COOLDOWN = float(os.getenv("DIRECT_CAPTCHA_COOLDOWN", "900"))
+DIRECT_BAIDU_RESOLVE = os.getenv("DIRECT_BAIDU_RESOLVE", "1") not in ("0", "false", "False", "")
+DIRECT_CROSSREF_MAILTO = os.getenv("DIRECT_CROSSREF_MAILTO", "").strip()
+# Bing 纯英文多词查询自动加双引号（防止按空格拆词；设 0 关闭）
+BING_QUOTE_MULTIWORD = os.getenv("BING_QUOTE_MULTIWORD", "1") not in ("0", "false", "False", "")
+# 本地 Cookie 文件（Netscape cookies.txt 或 JSON 数组路径）；浏览器收获 Cookie 的本地缓存路径
+DIRECT_COOKIE_FILE = os.getenv("DIRECT_COOKIE_FILE", "").strip()
+DIRECT_COOKIE_CACHE = os.getenv(
+    "DIRECT_COOKIE_CACHE", os.path.join(BASE_DIR, "runtime", "browser_cookies.json")
+).strip()
+# Playwright 反爬兜底：fallback（默认，仅搜狗首跑/命中验证码时启用浏览器）或 off
+DIRECT_BROWSER_MODE = os.getenv("DIRECT_BROWSER_MODE", "fallback").strip().lower() or "fallback"
+DIRECT_BROWSER_HEADLESS = os.getenv("DIRECT_BROWSER_HEADLESS", "1") not in ("0", "false", "False", "")
+DIRECT_BROWSER_EXECUTABLE = os.getenv("DIRECT_BROWSER_EXECUTABLE", "").strip()
+DIRECT_BROWSER_PROFILE = os.getenv(
+    "DIRECT_BROWSER_PROFILE", os.path.join(BASE_DIR, "runtime", "browser_profile")
+).strip()
+DIRECT_BROWSER_TIMEOUT = float(os.getenv("DIRECT_BROWSER_TIMEOUT", "15"))
+# 浏览器兜底在途任务上限（非阻塞信号量；队满时新兜底立即跳过，避免排队超时级联）
+DIRECT_BROWSER_MAX_INFLIGHT = int(os.getenv("DIRECT_BROWSER_MAX_INFLIGHT", "3"))
+
 # ── 可选商业搜索后端（默认关闭，仅在 SEARCH_BACKENDS 点名且配了 Key 时启用） ──
 SEARCH_BACKENDS = os.getenv("SEARCH_BACKENDS", "searxng").strip()
 BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()

@@ -1,4 +1,4 @@
-# 重建 _vendored（pip --target 方式装出的 42 个包，不入库）
+# 重建 _vendored（按 requirements-vendor.txt 用 pip --target 安装，不入库）
 # 用法: pwsh -File scripts/bootstrap-vendor.ps1
 #   可选 -Python "C:\Program Files\Python312\python.exe"  指定 3.12 解释器
 param(

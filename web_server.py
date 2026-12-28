@@ -315,6 +315,8 @@ async def _sse_stream(request: Request, runner, on_close=None):
 
 def _check_engines_config() -> None:
     """校验 science 引擎名并写 stderr（不 import server，避免拖入 FastMCP 注册）。"""
+    if config.SEARCH_MODE == "direct":
+        return
     names = [n.strip() for n in SCIENCE_ENGINES.split(",") if n.strip()]
     names.append("bing")
     missing = searxng_client.validate_engine_names(names, config.SEARXNG_SETTINGS)
@@ -447,7 +449,8 @@ def create_web_app(config_module=None) -> Starlette:
         app.state.auth_required = bool(tokens)
         # 本地 Windows 下自动拉起/复用 SearXNG（内部受 SEARXNG_AUTOSTART 与 8888 健康探测约束）
         # 绝不调用 client_config.ensure_client_config()，不触碰 MCP 客户端配置
-        await run_in_threadpool(searxng_runtime.ensure_running)
+        if getattr(cfg, "SEARCH_MODE", "searxng") != "direct":
+            await run_in_threadpool(searxng_runtime.ensure_running)
         try:
             await run_in_threadpool(_check_engines_config)
         except Exception as exc:
@@ -471,6 +474,7 @@ def create_web_app(config_module=None) -> Starlette:
         return JSONResponse({
             "status": "ok",
             "auth_required": bool(tokens),
+            "search_mode": getattr(cfg, "SEARCH_MODE", "searxng"),
             "searxng_ready": searxng_ready,
             "searxng_url": cfg.SEARXNG_URL,
             "backends": cfg.SEARCH_BACKENDS,

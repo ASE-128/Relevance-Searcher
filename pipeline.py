@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import config
 import formatting
 from cache import TTLCache
+from direct_providers import DirectCooldownError, DirectSearchClient, DirectSearchError
 from filters import (_ACADEMIC_DOMAIN_BOOST, _ACADEMIC_PREF_DOMAINS,
                      _TUTORIAL_DOMAIN_PENALTY, _TUTORIAL_DOMAINS, DomainBlacklist,
                      QualityPreFilter)
@@ -51,6 +52,7 @@ class WebSearcher:
 
     def __init__(self):
         self._searxng = SearXNGClient(config.SEARXNG_URL, config.SEARXNG_TIMEOUT)
+        self._direct = DirectSearchClient()
         self._quality_filter = QualityPreFilter()
         self._domain_blacklist = DomainBlacklist()
         self._relevance_scorer = RelevanceScorer()
@@ -144,6 +146,10 @@ class WebSearcher:
     def _engine_groups(self, language: str, categories: str, engines: str | None) -> list[str]:
         if engines:
             return [engines]
+        if config.SEARCH_MODE == "direct":
+            from direct_providers import default_groups_for
+
+            return default_groups_for(language, categories)
         if categories == "science":
             # 学术数据库 + bing 兜底；baidu/sogou 无 science 类别。
             return [SCIENCE_ENGINES, "bing"]
@@ -286,10 +292,13 @@ class WebSearcher:
         backends: list[str] = []
         raw_groups: list[list[dict]] = []
 
+        client = self._direct if config.SEARCH_MODE == "direct" else self._searxng
+        backend_label = "Direct" if config.SEARCH_MODE == "direct" else "SearXNG"
+
         def _fetch_group(eg: str):
             try:
                 extra = {"timeout_limit": stream_timeout_limit} if stream_timeout_limit is not None else {}
-                raw = self._searxng.search(
+                raw = client.search(
                     query,
                     max_results=fetch_count,
                     language=language,
@@ -298,6 +307,14 @@ class WebSearcher:
                     **extra,
                 )
                 return eg, raw, None
+            except (DirectCooldownError, DirectSearchError) as exc:
+                # 直连默认分组遇到反爬冷却/整组失败时静默降级到其他组与兜底链（与 SearXNG
+                # 内部封禁单个引擎不刷用户告警一致）；用户显式传 engines 点名时仍展示原因。
+                if config.SEARCH_MODE == "direct" and not engines:
+                    event = "direct_group_cooldown" if isinstance(exc, DirectCooldownError) else "direct_group_error"
+                    log_event(event, query=query_hash(query), backend=eg, detail=str(exc)[:160])
+                    return eg, [], None
+                return eg, [], exc
             except Exception as exc:
                 return eg, [], exc
 
@@ -403,7 +420,7 @@ class WebSearcher:
                 log_event("backend_ok", query=query_hash(query), backend=eg, count=len(raw))
             else:
                 raw_groups.append([])
-                message = f"SearXNG[{eg}] {exc}"
+                message = f"{backend_label}[{eg}] {exc}"
                 errors.append(message)
                 log_event("backend_error", query=query_hash(query), backend=eg,
                           error=type(exc).__name__, detail=str(exc)[:200])

@@ -280,6 +280,8 @@ def _warn_engine_config() -> None:
     """启动时校验 science 引擎名，避免 SearXNG 静默忽略拼错的名字。"""
     import sys
 
+    if config.SEARCH_MODE == "direct":
+        return
     names = [n.strip() for n in pipeline.SCIENCE_ENGINES.split(",") if n.strip()]
     names.append("bing")
     missing = searxng_client.validate_engine_names(names, config.SEARXNG_SETTINGS)
@@ -305,7 +307,8 @@ def main() -> None:
 
         print(f"[bootstrap] 未知 MCP_TRANSPORT={transport}，回退 stdio", file=sys.stderr)
     client_config.ensure_client_config()
-    searxng_runtime.ensure_running()
+    if config.SEARCH_MODE != "direct":
+        searxng_runtime.ensure_running()
     _warn_engine_config()
     mcp.run(transport="stdio")
 
