@@ -10,8 +10,9 @@
 python tests/test_units.py                 # 离线单测（34 条，约 0.05s）
 python -m unittest discover -s tests -p test_units.py -k test_decode_utf8   # 单条测试
 python scripts/check_entry.py              # 入口可导入且恰好注册目标 6 个工具
-python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（129 条，含 Web 服务 23 条）
+python -m unittest discover -s tests -p "test_*.py"   # 全量离线测试（161 条，含 Web 服务 23 条）
 python tests/test_searcher_regression.py   # 联网回归，手动跑，不要放进提交路径
+python scripts/eval_union_compare.py         # SearXNG 与 direct 并集候选去偏对比（联网手动跑；--reuse-pools 纯离线复算）
 ```
 
 JS 子模块（与 Python 运行时无关）：`cd semantic-relevance; npm run build`（或 `npm run dev`）。
@@ -35,6 +36,8 @@ JS 子模块（与 Python 运行时无关）：`cd semantic-relevance; npm run b
 - HTTP 模式（`MCP_TRANSPORT=streamable-http`）由 `http_server.py` 提供认证（`MCP_HTTP_TOKENS`，Bearer / `X-API-Key`）与按 token 隔离的限流；HTTP 分支不得调用 `client_config.ensure_client_config()` 或 `searxng_runtime.ensure_running()`（容器内无 Windows SearXNG）。stdio 分支保持不变。
 - 6 个工具的 `structuredContent` 为 FastMCP 自动包装的 `{"result": text}`，`outputSchema` 与 `annotations` 在 `server.py` 维护；改返回类型或装饰器需跑 `tests/test_p3.py` 的 schema 校验。`server.json` 变更须重新过官方 schema 校验，并与 `Dockerfile` 的 `io.modelcontextprotocol.server.name` label 一致。
 - `searcher.py` 只是兼容外观层，新逻辑放 `pipeline.py` / `textutil.py` / `filters.py` / `scoring.py` / `formatting.py`。
+- `SEARCH_MODE`（默认 `searxng`）为 `direct` 时，`pipeline` 的默认引擎组改走 `direct_providers.py`（`DirectSearchClient` 接口与 `SearXNGClient.search` 对齐），stdio / Web 不调用 `searxng_runtime.ensure_running()`；直连模式 `engines` 支持 `baidu,sogou,360search,bing,arxiv,pubmed,crossref`，部分引擎失败/冷却不得整组抛错（全失败才抛 `DirectSearchError`，默认组整体冷却抛 `DirectCooldownError` 静默降级）。百度 HTTP 直连每次查询须独立 `httpx` 请求，切勿复用跨查询 Cookie 罐（httpx 自己 302 握手出的 Cookie 必跳 bioc），但**浏览器验证过的信任 Cookie（ZFY/PSTM/BAIDUID）作为显式 `Cookie` 头放进 httpx 实测稳定通过**，故百度 httpx 默认带 `CookieStore` 全量 Cookie、遇 bioc 再走浏览器刷新 Cookie 回灌缓存；用户本地 Cookie 可通过 `DIRECT_COOKIE_FILE` 注入或经 `browser_fetcher.py` / `scripts/browser_warmup.py` 进浏览器上下文；**搜狗 httpx 不要回灌浏览器收获的 `SNUID`**（实测必跳验证码，搜狗 httpx 用无 Cookie 裸请求，反爬时走 priority=1 浏览器队列直接取 HTML）。
+- `browser_fetcher.py` 的 `playwright` 必须在 `BrowserWorker` 专属守护线程内惰性 import 与调用（严禁在调用方多线程里共享 `sync_playwright` 句柄，否则 greenlet 跨线程报错），且 `TEMP`/`TMP` 必须在 `sync_playwright().start()` **之前**改好（Node 驱动子进程只在 start 时继承环境快照，否则默认 Temp 目录 EPERM）；持久化 `user_data_dir` 全进程只能开一个实例，统一走 `get_browser_worker()` 单例。
 
 ## 仓库结构陷阱
 
